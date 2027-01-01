@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>NET Kitchen — Online Ordering</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com"/>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700;800&family=Newsreader:wght@400;500&display=swap" rel="stylesheet"/>
+  <style>
+    :root{--ember:#e8590c;--forest:#12633f;--cream:#faf7f2;--card:#fff;--ink:#1d1916;--muted:#6d655e;--line:#e7dfd5}
+    *{box-sizing:border-box}
+    body{margin:0;font-family:'Instrument Sans',system-ui,sans-serif;background:var(--cream);color:var(--ink);line-height:1.45}
+    header{background:#1d1916;color:#fff;padding:24px 20px}
+    .wrap{max-width:1080px;margin:0 auto;padding:0 18px}
+    .h-row{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap}
+    h1{margin:0;font-family:'Newsreader',serif;font-weight:500;font-size:30px}
+    .sub{color:#d3c8be;font-size:13.5px;margin-top:4px}
+    .tabs{display:flex;gap:8px;margin:18px 0;flex-wrap:wrap}
+    .btn{border:1px solid var(--line);background:#fff;color:var(--ink);padding:8px 13px;border-radius:10px;font:inherit;font-size:13.5px;font-weight:600;cursor:pointer;text-decoration:none;display:inline-block}
+    .btn.primary{background:var(--ember);color:#fff;border-color:var(--ember)}
+    .btn.forest{background:var(--forest);color:#fff;border-color:var(--forest)}
+    .grid{display:grid;grid-template-columns:1fr 340px;gap:20px;align-items:start}
+    .menu-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:14px}
+    .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+    .dish img{width:100%;height:140px;object-fit:cover;border-radius:10px;margin-bottom:8px;background:#efe8df}
+    .dish h3{margin:0 0 4px;font-size:15.5px}.dish p{margin:0 0 10px;color:var(--muted);font-size:12.5px}
+    .price{font-weight:800;color:var(--ember)}
+    .badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;background:#e7f6ee;color:var(--forest)}
+    .badge.off{background:#fdecea;color:#b42318}
+    input,select,textarea{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:9px;font:inherit;margin-top:4px;background:#fff}
+    label{display:block;font-size:12px;font-weight:600;margin-top:10px}
+    .cart-row{display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px solid var(--line);font-size:13px}
+    .status-bar{display:flex;gap:6px;flex-wrap:wrap;margin:14px 0}
+    .step{padding:5px 10px;border-radius:999px;font-size:12px;border:1px solid var(--line);color:var(--muted)}
+    .step.on{background:var(--forest);color:#fff;border-color:var(--forest)}
+    .toast{position:fixed;bottom:18px;right:18px;background:#1d1916;color:#fff;padding:10px 15px;border-radius:10px;font-size:13px;display:none}
+    @media(max-width:860px){.grid{grid-template-columns:1fr}}
+  </style>
+</head>
+<body>
+  <div id="app"></div>
+  <div class="toast" id="toast"></div>
+  <script>
+    const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    const fmt = n => Number(n || 0).toLocaleString('en-US', { maximumFractionDigits: 2 });
+    function toast(m){ const el=document.getElementById('toast'); el.textContent=m; el.style.display='block'; clearTimeout(window._t); window._t=setTimeout(()=>el.style.display='none',3500); }
+
+    const isTrack = location.pathname.startsWith('/track/');
+    const pathParam = decodeURIComponent(location.pathname.split('/')[2] || '');
+    const state = { data: null, branchId: null, cat: 'all', fastingOnly: false, cart: [], tab: 'menu', loyaltyResult: null, resMsg: '' };
+
+    async function loadTracker(token){
+      const r = await fetch(`/api/saas/orders/track/${encodeURIComponent(token)}`);
+      const d = await r.json().catch(()=>({}));
+      const root = document.getElementById('app');
+      if (!r.ok) { root.innerHTML = `<div class="wrap" style="padding:60px 18px"><div class="card"><h1>Order not found</h1><p>${esc(d.error||'Invalid tracking token.')}</p></div></div>`; return; }
+      const o = d.order;
+      const steps = ['new','accepted','preparing','ready','served','completed'];
+      const curIdx = steps.indexOf(o.status);
+      root.innerHTML = `
+        <header style="background:${esc(d.restaurant?.primary_color||'#1d1916')}"><div class="wrap">
+          <h1>${esc(d.restaurant?.name||'NET Kitchen')}</h1>
+          <div class="sub">${esc(d.branch?.name||'')} · Order ${esc(o.orderNumber)}</div>
+        </div></header>
+        <div class="wrap" style="margin-top:24px;max-width:720px">
+          <div class="card">
+            <div class="h-row"><h2 style="margin:0">Status: ${esc(o.status.toUpperCase())}</h2><span class="badge">${esc(o.paymentStatus)}</span></div>
+            <div class="status-bar">${steps.map((s,i)=>`<span class="step ${i<=curIdx?'on':''}">${esc(s)}</span>`).join('')}</div>
+            ${o.deliveryStatus?`<p><strong>Delivery status:</strong> ${esc(o.deliveryStatus)}</p>`:''}
+            <hr style="border:0;border-top:1px solid var(--line);margin:14px 0"/>
+            ${o.items.map(it=>`<div class="cart-row"><span>${it.quantity}× ${esc(it.productName)}</span><strong>${fmt(it.lineTotal)} ETB</strong></div>`).join('')}
+            <div class="cart-row"><span>Subtotal</span><span>${fmt(o.subtotal)} ETB</span></div>
+            ${o.discountAmount?`<div class="cart-row"><span>Discount</span><span>-${fmt(o.discountAmount)} ETB</span></div>`:''}
+            ${o.deliveryFee?`<div class="cart-row"><span>Delivery</span><span>${fmt(o.deliveryFee)} ETB</span></div>`:''}
+            <div class="cart-row"><span>Tax</span><span>${fmt(o.taxAmount)} ETB</span></div>
+            <div class="cart-row"><strong>Total</strong><strong>${fmt(o.totalAmount)} ${esc(o.currency)}</strong></div>
+            <div style="margin-top:14px"><a class="btn" href="/r/${encodeURIComponent(d.restaurant?.slug||'')}">Back to Menu</a></div>
+          </div>
+        </div>`;
+      if (!window._sseStarted) {
+        window._sseStarted = true;
+        try {
+          const es = new EventSource(`/api/saas/events?trackingToken=${encodeURIComponent(token)}`);
+          es.addEventListener('order-status', () => loadTracker(token));
+        } catch {}
+      }
+    }
+
+    async function loadStore(){
+      const qs = state.branchId ? `?branchId=${encodeURIComponent(state.branchId)}` : '';
+      const r = await fetch(`/api/saas/storefront/${encodeURIComponent(pathParam)}${qs}`);
+      const d = await r.json().catch(()=>({}));
+      if (!r.ok) { document.getElementById('app').innerHTML = `<div class="wrap" style="padding:60px 18px"><div class="card"><h1>Restaurant unavailable</h1><p>${esc(d.error||'Not found.')}</p></div></div>`; return; }
+      state.data = d;
+      state.branchId = d.selectedBranch?.id || null;
+      renderStore();
+    }
+
+    function cartSub(){ return state.cart.reduce((s,c)=>s+c.price*c.quantity,0); }
+
+    function renderStore(){
+      const { restaurant: r, branches, selectedBranch: br, categories, products, delivery, loyalty } = state.data;
+      const filtered = products.filter(p => (state.cat==='all' || p.categoryId===state.cat) && (!state.fastingOnly || p.isFastingFriendly));
+      document.getElementById('app').innerHTML = `
+        <header><div class="wrap h-row">
+          <div>
+            <h1>${esc(r.name)}</h1>
+            <div class="sub">${esc(r.description||'')} · ${esc(br?.address||r.address||'')} · ${esc(br?.phone||r.phone||'')}</div>
+          </div>
+          <div>
+            <select id="branchSel" style="width:auto;background:#2b2520;color:#fff;border-color:#443b34">
+              ${branches.map(b=>`<option value="${esc(b.id)}" ${b.id===br?.id?'selected':''}>${esc(b.name)}</option>`).join('')}
+            </select>
+          </div>
+        </div></header>
+        <div class="wrap">
+          <div class="tabs">
+            <button class="btn ${state.tab==='menu'?'primary':''}" data-tab="menu">Menu &amp; Order</button>
+            <button class="btn ${state.tab==='reserve'?'primary':''}" data-tab="reserve">Book a Table</button>
+            <button class="btn ${state.tab==='loyalty'?'primary':''}" data-tab="loyalty">Loyalty Card</button>
+          </div>
+          ${state.tab==='menu'?`
+            <div class="grid">
+              <div>
+                <div class="tabs" style="margin-top:0">
+                  <button class="btn ${state.cat==='all'?'forest':''}" data-cat="all">All</button>
+                  ${categories.map(c=>`<button class="btn ${state.cat===c.id?'forest':''}" data-cat="${esc(c.id)}">${esc(c.name)}</button>`).join('')}
+                  <label style="display:flex;align-items:center;gap:6px;margin:0 0 0 8px"><input type="checkbox" id="fastChk" style="width:auto;margin:0" ${state.fastingOnly?'checked':''}/> Fasting (ጾም)</label>
+                </div>
+                <div class="menu-grid">
+                  ${filtered.map(p=>`<div class="card dish">
+                    ${p.imageUrl?`<img src="${esc(p.imageUrl)}" alt="${esc(p.name)}"/>`:''}
+                    <div class="h-row" style="gap:6px"><h3>${esc(p.name)}</h3>${p.isFastingFriendly?'<span class="badge">ጾም</span>':''}</div>
+                    <p>${esc(p.description)}</p>
+                    <div class="h-row"><span class="price">${fmt(p.price)} ETB</span>
+                      ${p.isAvailable?`<button class="btn primary" style="padding:5px 10px" data-add="${esc(p.id)}">+ Add</button>`:'<span class="badge off">Sold out</span>'}
+                    </div>
+                  </div>`).join('')}
+                </div>
+              </div>
+              <div class="card">
+                <h3 style="margin:0 0 8px">Your Order (${state.cart.reduce((s,c)=>s+c.quantity,0)})</h3>
+                ${state.cart.map((c,i)=>`<div class="cart-row"><span>${c.quantity}× ${esc(c.name)}</span><span>${fmt(c.price*c.quantity)} <button class="btn" style="padding:1px 6px;font-size:11px" data-rm="${i}">×</button></span></div>`).join('') || '<p style="color:var(--muted);font-size:13px">Cart is empty.</p>'}
+                ${state.cart.length?`
+                  <div class="cart-row"><strong>Est. Subtotal</strong><strong>${fmt(cartSub())} ETB</strong></div>
+                  <form id="orderForm">
+                    <label>Fulfillment</label>
+                    <select name="fulfillmentType" id="fulSel">
+                      <option value="pickup">Pickup</option>
+                      ${delivery.isEnabled?'<option value="delivery">Delivery</option>':''}
+                    </select>
+                    <div id="delFields" style="display:none">
+                      <label>Delivery Area</label>
+                      <select name="deliveryArea">${(delivery.serviceAreas||[]).map(a=>`<option value="${esc(a.name)}">${esc(a.name)} (+${a.fee} ETB)</option>`).join('')}</select>
+                      <label>Delivery Address</label><input name="deliveryAddress" placeholder="Building / landmark"/>
+                    </div>
+                    <label>Your Name</label><input name="customerName" required placeholder="Full name"/>
+                    <label>Phone (for order &amp; loyalty)</label><input name="customerPhone" required placeholder="+2519..."/>
+                    <label>Promo Code (optional)</label><input name="promoCode" placeholder="WELCOME10"/>
+                    <label>Payment Method</label>
+                    <select name="payMethod"><option value="cash">Cash / Pay on Delivery</option><option value="telebirr">Telebirr</option><option value="chapa">Chapa</option></select>
+                    <label>Notes</label><textarea name="notes" rows="2" placeholder="Allergies or spice preference"></textarea>
+                    <button class="btn primary" style="width:100%;margin-top:12px" type="submit">Place Order</button>
+                  </form>`:''}
+              </div>
+            </div>`:''}
+          ${state.tab==='reserve'?`<div class="card" style="max-width:480px">
+            <h3 style="margin:0 0 8px">Reserve a Table at ${esc(br?.name||r.name)}</h3>
+            <form id="resForm">
+              <label>Name</label><input name="customerName" required/>
+              <label>Phone</label><input name="customerPhone" required placeholder="+2519..."/>
+              <label>Guests</label><input name="guests" type="number" min="1" max="20" value="4"/>
+              <label>Date &amp; Time</label><input name="reservedFor" type="datetime-local" required/>
+              <button class="btn primary" style="margin-top:12px" type="submit">Request Reservation</button>
+            </form>
+            ${state.resMsg?`<p style="color:var(--forest);margin-top:10px">${esc(state.resMsg)}</p>`:''}
+          </div>`:''}
+          ${state.tab==='loyalty'?`<div class="card" style="max-width:480px">
+            <h3 style="margin:0 0 6px">Digital Loyalty Stamp Card</h3>
+            <p style="font-size:13px;color:var(--muted)">Collect ${loyalty.stampsRequired||10} stamps from qualifying completed orders to earn: <strong>${esc(loyalty.rewardDescription||'Reward')}</strong>.</p>
+            <form id="loyForm" style="display:flex;gap:8px;margin-top:10px">
+              <input name="code" placeholder="Enter pass code (e.g. NK-1A2B3C)" required style="margin:0"/>
+              <button class="btn forest" type="submit">Check</button>
+            </form>
+            ${state.loyaltyResult?`<div style="margin-top:14px;padding:12px;background:#faf7f2;border-radius:10px">
+              <strong>${esc(state.loyaltyResult.pass_code)}</strong><br>
+              Stamps: <strong>${state.loyaltyResult.stamps_balance} / ${state.loyaltyResult.stampsRequired}</strong><br>
+              Rewards ready: <strong>${state.loyaltyResult.rewards_available}</strong>
+            </div>`:''}
+          </div>`:''}
+        </div>`;
+
+      document.getElementById('branchSel').onchange = e => { state.branchId = e.target.value; state.cart = []; loadStore(); };
+      document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{ state.tab=b.dataset.tab; renderStore(); });
+      document.querySelectorAll('[data-cat]').forEach(b=>b.onclick=()=>{ state.cat=b.dataset.cat; renderStore(); });
+      const fc = document.getElementById('fastChk'); if (fc) fc.onchange = e => { state.fastingOnly=e.target.checked; renderStore(); };
+      document.querySelectorAll('[data-add]').forEach(b=>b.onclick=()=>{
+        const prod = products.find(p=>p.id===b.dataset.add);
+        const ex = state.cart.find(c=>c.productId===prod.id);
+        if (ex) ex.quantity++; else state.cart.push({ productId: prod.id, name: prod.name, price: prod.price, quantity: 1 });
+        renderStore();
+      });
+      document.querySelectorAll('[data-rm]').forEach(b=>b.onclick=()=>{ state.cart.splice(+b.dataset.rm,1); renderStore(); });
+      const fs = document.getElementById('fulSel'); if (fs) fs.onchange = e => { document.getElementById('delFields').style.display = e.target.value==='delivery'?'block':'none'; };
+      const of = document.getElementById('orderForm');
+      if (of) of.onsubmit = async e => {
+        e.preventDefault(); const fd = new FormData(of);
+        const body = { ...Object.fromEntries(fd), branchId: br?.id, items: state.cart.map(c=>({ productId: c.productId, quantity: c.quantity })) };
+        const res = await fetch(`/api/saas/storefront/${encodeURIComponent(pathParam)}/orders`, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body) });
+        const out = await res.json().catch(()=>({}));
+        if (!res.ok) return toast(out.error||'Failed to place order.');
+        location.href = out.trackingUrl;
+      };
+      const rf = document.getElementById('resForm');
+      if (rf) rf.onsubmit = async e => {
+        e.preventDefault(); const fd = new FormData(rf);
+        const res = await fetch(`/api/saas/storefront/${encodeURIComponent(pathParam)}/reservations`, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ ...Object.fromEntries(fd), branchId: br?.id }) });
+        const out = await res.json().catch(()=>({}));
+        if (!res.ok) return toast(out.error||'Failed.');
+        state.resMsg = `Reservation requested! Code: ${out.reservation.code}`;
+        renderStore();
+      };
+      const lf = document.getElementById('loyForm');
+      if (lf) lf.onsubmit = async e => {
+        e.preventDefault(); const code = new FormData(lf).get('code');
+        const res = await fetch(`/api/saas/storefront/${encodeURIComponent(pathParam)}/loyalty/${encodeURIComponent(code)}`);
+        const out = await res.json().catch(()=>({}));
+        if (!res.ok) return toast(out.error||'Pass not found.');
+        state.loyaltyResult = out.pass;
+        renderStore();
+      };
+    }
+
+    if (isTrack) loadTracker(pathParam);
+    else loadStore();
+  </script>
+</body>
+</html>

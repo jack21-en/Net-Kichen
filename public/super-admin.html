@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>NET Kitchen — Platform Super Admin</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com"/>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700;800&family=Newsreader:wght@400;500&display=swap" rel="stylesheet"/>
+  <style>
+    :root{--ember:#e8590c;--ember-deep:#c44606;--forest:#12633f;--cream:#faf7f2;--card:#fff;--ink:#1d1916;--muted:#6d655e;--line:#e7dfd5;--danger:#b42318;--warn:#b54708}
+    *{box-sizing:border-box}
+    body{margin:0;font-family:'Instrument Sans',system-ui,sans-serif;background:var(--cream);color:var(--ink);line-height:1.45}
+    .layout{display:grid;grid-template-columns:240px 1fr;min-height:100vh}
+    aside{background:#1d1916;color:#f7f2ec;padding:22px 16px;display:flex;flex-direction:column;gap:8px}
+    .brand{display:flex;align-items:center;gap:10px;padding:0 8px 18px;border-bottom:1px solid #352f2a;margin-bottom:8px}
+    .logo{width:34px;height:34px;border-radius:10px;background:var(--forest);display:grid;place-items:center;font-weight:800;color:#fff;border:2px solid var(--ember)}
+    .brand h1{margin:0;font-size:15px;letter-spacing:.2px}.brand small{color:#a89f96;font-size:11px;display:block}
+    nav button{width:100%;text-align:left;background:transparent;border:0;color:#d6cdc4;padding:10px 12px;border-radius:10px;font:inherit;font-size:14px;cursor:pointer;display:flex;justify-content:space-between}
+    nav button.active,nav button:hover{background:#2d2621;color:#fff}
+    nav button.active{border-left:3px solid var(--ember)}
+    .aside-foot{margin-top:auto;font-size:12px;color:#a89f96;padding:12px 8px 0;border-top:1px solid #352f2a}
+    .aside-foot a{color:#ffb380;text-decoration:none}
+    main{padding:28px 32px;max-width:1280px}
+    .top{display:flex;justify-content:space-between;align-items:center;margin-bottom:22px;gap:12px;flex-wrap:wrap}
+    .top h2{margin:0;font-family:'Newsreader',serif;font-size:28px;font-weight:500}
+    .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px;margin-bottom:24px}
+    .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px}
+    .kpi .lbl{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.4px}
+    .kpi .val{font-size:26px;font-weight:800;margin-top:6px}
+    .kpi .sub{font-size:12px;color:var(--forest);margin-top:4px}
+    table{width:100%;border-collapse:collapse;font-size:13.5px}
+    th,td{padding:11px 10px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
+    th{font-size:11.5px;text-transform:uppercase;letter-spacing:.4px;color:var(--muted)}
+    .badge{display:inline-block;padding:3px 9px;border-radius:999px;font-size:11.5px;font-weight:700}
+    .badge.active,.badge.approved,.badge.paid{background:#e7f6ee;color:var(--forest)}
+    .badge.pending,.badge.open,.badge.trialing{background:#fef3e2;color:var(--warn)}
+    .badge.rejected,.badge.suspended,.badge.failed{background:#fdecea;color:var(--danger)}
+    .btn{border:1px solid var(--line);background:#fff;color:var(--ink);padding:7px 12px;border-radius:8px;font:inherit;font-size:13px;font-weight:600;cursor:pointer}
+    .btn.primary{background:var(--ember);color:#fff;border-color:var(--ember)}
+    .btn.green{background:var(--forest);color:#fff;border-color:var(--forest)}
+    .btn.danger{background:#fff;color:var(--danger);border-color:#f3c6c2}
+    .btn-row{display:flex;gap:6px;flex-wrap:wrap}
+    .login-wrap{max-width:420px;margin:80px auto;padding:28px}
+    label{display:block;font-size:12.5px;font-weight:600;margin:12px 0 4px}
+    input,select,textarea{width:100%;padding:9px 11px;border:1px solid var(--line);border-radius:9px;font:inherit;background:#fff}
+    .note{background:#fef3e2;border:1px solid #f6d5a3;color:#7a3806;padding:10px 13px;border-radius:10px;font-size:12.5px;margin-bottom:16px}
+    .toast{position:fixed;bottom:18px;right:18px;background:#1d1916;color:#fff;padding:11px 16px;border-radius:10px;font-size:13px;z-index:99;display:none}
+    @media(max-width:860px){.layout{grid-template-columns:1fr}main{padding:18px}}
+  </style>
+</head>
+<body>
+  <div id="app"></div>
+  <div id="toast" class="toast"></div>
+  <script>
+    const state = { user: null, tab: 'overview', overview: null, apps: [], restaurants: [], plans: [], invoices: [], settings: null, logs: [] };
+    const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    const fmt = n => Number(n || 0).toLocaleString('en-US', { maximumFractionDigits: 2 });
+    const fmtDate = ms => ms ? new Date(ms).toLocaleDateString() : '—';
+    function toast(msg){ const el=document.getElementById('toast'); el.textContent=msg; el.style.display='block'; clearTimeout(window._tt); window._tt=setTimeout(()=>el.style.display='none',3200); }
+    async function api(path, opts={}){
+      const r = await fetch(path, { credentials:'same-origin', headers:{ 'Content-Type':'application/json', ...(opts.headers||{}) }, ...opts });
+      const data = await r.json().catch(()=>({}));
+      if(!r.ok) throw new Error(data.error || `Request failed (${r.status})`);
+      return data;
+    }
+
+    async function loadAll(){
+      const [ov, ap, rs, pl, iv, st, lg] = await Promise.all([
+        api('/api/super-admin/overview'),
+        api('/api/super-admin/applications'),
+        api('/api/super-admin/restaurants'),
+        api('/api/super-admin/plans'),
+        api('/api/super-admin/invoices'),
+        api('/api/super-admin/settings'),
+        api('/api/super-admin/audit-logs')
+      ]);
+      state.overview = ov.overview;
+      state.apps = ap.applications;
+      state.restaurants = rs.restaurants;
+      state.plans = pl.plans;
+      state.invoices = iv.invoices;
+      state.settings = st.settings;
+      state.logs = lg.logs;
+      render();
+    }
+
+    async function boot(){
+      try {
+        const me = await api('/api/saas/auth/me');
+        if (me.authenticated && me.user?.isPlatformAdmin) {
+          state.user = me.user;
+          await loadAll();
+          return;
+        }
+      } catch {}
+      render();
+    }
+
+    function renderLogin(){
+      return `<div class="card login-wrap">
+        <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px">
+          <div class="logo">N</div>
+          <div><h1 style="margin:0;font-size:18px">NET Kitchen</h1><small style="color:var(--muted)">Platform Super Admin</small></div>
+        </div>
+        <p style="font-size:13.5px;color:var(--muted);margin:0 0 10px">Sign in with a provisioned Platform Super Admin account.</p>
+        <div class="note">Dev mode only: default account is created when <code>SEED_DEMO=true</code> and <code>NODE_ENV!==production</code>. Configure <code>SUPER_ADMIN_EMAIL</code> / <code>SUPER_ADMIN_PASSWORD</code> for production.</div>
+        <form id="loginForm">
+          <label>Email</label><input name="email" type="email" required placeholder="admin@netkitchen.local"/>
+          <label>Password</label><input name="password" type="password" required placeholder="••••••••"/>
+          <div style="margin-top:16px"><button class="btn primary" style="width:100%" type="submit">Sign In</button></div>
+        </form>
+        <p style="font-size:12.5px;color:var(--muted);margin:14px 0 0;text-align:center">
+          <a href="/register">Restaurant Registration &amp; Owner Portal</a> · <a href="/">Legacy Demo App</a>
+        </p>
+      </div>`;
+    }
+
+    function renderOverview(){
+      const o = state.overview || {};
+      return `<div class="grid">
+        <div class="card kpi"><div class="lbl">Restaurants</div><div class="val">${o.totalRestaurants||0}</div><div class="sub">${o.activeRestaurants||0} active · ${o.suspendedRestaurants||0} suspended</div></div>
+        <div class="card kpi"><div class="lbl">Pending Review</div><div class="val">${o.pendingApplications||0}</div><div class="sub">${o.rejectedApplications||0} rejected</div></div>
+        <div class="card kpi"><div class="lbl">Registered Users</div><div class="val">${o.totalUsers||0}</div><div class="sub">${o.activeSubscriptions||0} active subscriptions</div></div>
+        <div class="card kpi"><div class="lbl">MRR (ETB)</div><div class="val">${fmt(o.mrr)}</div><div class="sub">ARR: ${fmt(o.arr)} ETB</div></div>
+        <div class="card kpi"><div class="lbl">Paid Invoices</div><div class="val">${fmt(o.paidInvoicesTotal)}</div><div class="sub">${o.paidInvoicesCount||0} paid · ${o.failedPaymentsCount||0} failed</div></div>
+      </div>
+      <div class="card"><h3 style="margin:0 0 12px">Recent Platform Activity</h3>
+        <table><thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Entity</th></tr></thead><tbody>
+        ${(o.recentActivity||[]).map(l=>`<tr><td>${new Date(l.createdAt).toLocaleString()}</td><td>${esc(l.actorEmail||'system')}</td><td><code>${esc(l.action)}</code></td><td>${esc(l.entityType)}</td></tr>`).join('') || '<tr><td colspan="4">No activity yet.</td></tr>'}
+        </tbody></table></div>`;
+    }
+
+    function renderApps(){
+      return `<div class="card"><h3 style="margin:0 0 12px">Restaurant Applications (Manual Approval)</h3>
+        <table><thead><tr><th>Restaurant</th><th>Owner</th><th>City</th><th>Plan</th><th>Status</th><th>Actions</th></tr></thead><tbody>
+        ${state.apps.map(a=>`<tr>
+          <td><strong>${esc(a.restaurant_name)}</strong><br><small style="color:var(--muted)">/r/${esc(a.requested_slug)} · sub #${a.submission_number}</small>${a.rejection_reason?`<br><small style="color:var(--danger)">Reason: ${esc(a.rejection_reason)}</small>`:''}</td>
+          <td>${esc(a.owner_name)}<br><small style="color:var(--muted)">${esc(a.owner_email)}</small></td>
+          <td>${esc(a.city)}</td>
+          <td>${esc(a.plan_name||'—')} (${esc(a.billing_cycle)})</td>
+          <td><span class="badge ${esc(a.status)}">${esc(a.status)}</span></td>
+          <td class="btn-row">${a.status==='pending'?`<button class="btn green" data-approve="${esc(a.id)}">Approve</button><button class="btn danger" data-reject="${esc(a.id)}">Reject</button>`:'—'}</td>
+        </tr>`).join('') || '<tr><td colspan="6">No applications found.</td></tr>'}
+        </tbody></table></div>`;
+    }
+
+    function renderRestaurants(){
+      return `<div class="card"><h3 style="margin:0 0 12px">Registered Restaurants &amp; Branches</h3>
+        <table><thead><tr><th>Restaurant</th><th>Owner</th><th>Branches</th><th>Subscription</th><th>Status</th><th>Actions</th></tr></thead><tbody>
+        ${state.restaurants.map(r=>`<tr>
+          <td><strong>${esc(r.name)}</strong><br><small style="color:var(--muted)">/r/${esc(r.slug)}</small></td>
+          <td>${esc(r.owner_name)}<br><small style="color:var(--muted)">${esc(r.owner_email)}</small></td>
+          <td>${r.branch_count} branch(es)<br><small style="color:var(--muted)">${(r.branches||[]).map(b=>esc(b.name)).join(', ')}</small></td>
+          <td>${esc(r.plan_name||'—')}<br><small>${esc(r.sub_status||'none')} · ${esc(r.billing_cycle||'')}</small></td>
+          <td><span class="badge ${esc(r.status)}">${esc(r.status)}</span></td>
+          <td class="btn-row">${r.status==='active'?`<button class="btn danger" data-suspend="${esc(r.id)}">Suspend</button>`:`<button class="btn green" data-reactivate="${esc(r.id)}">Reactivate</button>`}</td>
+        </tr>`).join('') || '<tr><td colspan="6">No restaurants yet.</td></tr>'}
+        </tbody></table></div>`;
+    }
+
+    function renderPlans(){
+      return `<div class="note">Blueprint Section 26: Default plan names, pricing, trials &amp; branch limits are editable drafts pending final approval.</div>
+      <div class="card" style="margin-bottom:18px"><h3 style="margin:0 0 12px">Subscription Plans</h3>
+        <table><thead><tr><th>Plan</th><th>Monthly</th><th>Annual</th><th>Trial</th><th>Limits</th><th>Status</th></tr></thead><tbody>
+        ${state.plans.map(p=>`<tr>
+          <td><strong>${esc(p.name)}</strong> ${p.isSampleDefault?'<span class="badge pending">Draft</span>':''}<br><small style="color:var(--muted)">${esc(p.code)}</small></td>
+          <td>${fmt(p.monthlyPrice)} ${esc(p.currency)}</td>
+          <td>${fmt(p.annualPrice)} ${esc(p.currency)}</td>
+          <td>${p.trialDays} days</td>
+          <td>${p.maxBranches} br · ${p.maxEmployees} staff · ${p.maxTablesPerBranch} tbl</td>
+          <td><span class="badge ${p.isActive?'active':'suspended'}">${p.isActive?'active':'inactive'}</span></td>
+        </tr>`).join('')}
+        </tbody></table></div>
+      <div class="card"><h3 style="margin:0 0 10px">Create Subscription Plan</h3>
+        <form id="planForm" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px">
+          <div><label>Name</label><input name="name" required placeholder="Pro Plan"/></div>
+          <div><label>Monthly (ETB)</label><input name="monthlyPrice" type="number" min="0" required value="4500"/></div>
+          <div><label>Annual (ETB)</label><input name="annualPrice" type="number" min="0" required value="45000"/></div>
+          <div><label>Trial Days</label><input name="trialDays" type="number" min="0" value="14"/></div>
+          <div><label>Max Branches</label><input name="maxBranches" type="number" min="1" value="5"/></div>
+          <div><label>Max Employees</label><input name="maxEmployees" type="number" min="1" value="40"/></div>
+          <div style="display:flex;align-items:end"><button class="btn primary" type="submit">Add Plan</button></div>
+        </form></div>`;
+    }
+
+    function renderInvoices(){
+      return `<div class="card"><h3 style="margin:0 0 12px">Subscription Invoices</h3>
+        <table><thead><tr><th>Invoice</th><th>Restaurant</th><th>Cycle</th><th>Amount</th><th>Status</th><th>Due</th><th>Actions</th></tr></thead><tbody>
+        ${state.invoices.map(i=>`<tr><td><code>${esc(i.invoice_number)}</code></td><td>${esc(i.restaurant_name)}</td><td>${esc(i.billing_cycle)}</td><td>${fmt(i.amount)} ${esc(i.currency)}</td><td><span class="badge ${esc(i.status)}">${esc(i.status)}</span></td><td>${fmtDate(i.due_at)}</td>
+        <td class="btn-row">${i.status!=='paid'?`<button class="btn green" data-inv-paid="${esc(i.id)}">Mark Paid</button>`:''}${i.status==='open'?`<button class="btn danger" data-inv-fail="${esc(i.id)}">Mark Failed</button>`:''}</td></tr>`).join('') || '<tr><td colspan="7">No invoices.</td></tr>'}
+        </tbody></table></div>`;
+    }
+
+    function renderSettings(){
+      const s = state.settings || {};
+      return `<div class="card" style="max-width:680px"><h3 style="margin:0 0 12px">Platform Settings</h3>
+        <form id="settingsForm">
+          <label>Platform Brand Name</label><input name="brandName" value="${esc(s.brandName||'')}"/>
+          <label>Tagline</label><input name="brandTagline" value="${esc(s.brandTagline||'')}"/>
+          <label>Registration Mode</label>
+          <select name="registrationMode">
+            <option value="manual_approval" ${s.registrationMode==='manual_approval'?'selected':''}>Manual Approval (Agreed Policy)</option>
+            <option value="invite_only" ${s.registrationMode==='invite_only'?'selected':''}>Invite Only</option>
+            <option value="closed" ${s.registrationMode==='closed'?'selected':''}>Closed</option>
+          </select>
+          <label>Support Email</label><input name="supportEmail" value="${esc(s.supportEmail||'')}"/>
+          <label style="display:flex;align-items:center;gap:8px;margin-top:14px"><input type="checkbox" style="width:auto" name="maintenanceMode" ${s.maintenanceMode?'checked':''}/> Maintenance Mode</label>
+          <div style="margin-top:16px"><button class="btn primary" type="submit">Save Settings</button></div>
+        </form></div>`;
+    }
+
+    function renderLogs(){
+      return `<div class="card"><h3 style="margin:0 0 12px">Administrative Audit Logs</h3>
+        <table><thead><tr><th>Time</th><th>Scope</th><th>Actor</th><th>Action</th><th>Entity</th><th>Details</th></tr></thead><tbody>
+        ${state.logs.map(l=>`<tr><td>${new Date(l.created_at).toLocaleString()}</td><td>${esc(l.scope)}</td><td>${esc(l.actor_email||'system')}</td><td><code>${esc(l.action)}</code></td><td>${esc(l.entity_type)}</td><td><small>${esc(JSON.stringify(l.details||{}))}</small></td></tr>`).join('')}
+        </tbody></table></div>`;
+    }
+
+    function render(){
+      const root = document.getElementById('app');
+      if (!state.user) {
+        root.innerHTML = renderLogin();
+        document.getElementById('loginForm').onsubmit = async e => {
+          e.preventDefault();
+          const fd = new FormData(e.target);
+          try {
+            const res = await api('/api/saas/auth/login', { method:'POST', body:JSON.stringify({ email: fd.get('email'), password: fd.get('password') }) });
+            if (!res.user.isPlatformAdmin) return toast('This account is not a Platform Super Admin.');
+            state.user = res.user;
+            await loadAll();
+          } catch (err) { toast(err.message); }
+        };
+        return;
+      }
+      const pendingCount = state.apps.filter(a=>a.status==='pending').length;
+      const bodyMap = { overview: renderOverview, apps: renderApps, restaurants: renderRestaurants, plans: renderPlans, invoices: renderInvoices, settings: renderSettings, logs: renderLogs };
+      const titleMap = { overview:'Platform Overview', apps:'Applications', restaurants:'Restaurants', plans:'Subscription Plans', invoices:'Invoices & Payments', settings:'Platform Settings', logs:'Audit Logs' };
+      root.innerHTML = `<div class="layout">
+        <aside>
+          <div class="brand"><div class="logo">N</div><div><h1>NET Kitchen</h1><small>Super Admin Console</small></div></div>
+          <nav>
+            ${[['overview','Overview'],['apps',`Applications`, pendingCount],['restaurants','Restaurants'],['plans','Plans'],['invoices','Invoices'],['settings','Settings'],['logs','Audit Logs']].map(([id,lbl,cnt])=>
+              `<button class="${state.tab===id?'active':''}" data-tab="${id}"><span>${lbl}</span>${cnt?`<span class="badge pending">${cnt}</span>`:''}</button>`
+            ).join('')}
+          </nav>
+          <div class="aside-foot">
+            <div>${esc(state.user.email)}</div>
+            <div style="margin-top:8px"><button class="btn" id="logoutBtn" style="padding:4px 10px;font-size:12px">Sign out</button></div>
+            <div style="margin-top:10px"><a href="/owner">Owner Portal</a> · <a href="/">Demo App</a></div>
+          </div>
+        </aside>
+        <main>
+          <div class="top"><h2>${titleMap[state.tab]}</h2><button class="btn" id="refreshBtn">Refresh</button></div>
+          ${bodyMap[state.tab]()}
+        </main>
+      </div>`;
+
+      root.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{ state.tab=b.dataset.tab; render(); });
+      document.getElementById('refreshBtn').onclick = () => loadAll().then(()=>toast('Refreshed'));
+      document.getElementById('logoutBtn').onclick = async () => { await api('/api/saas/auth/logout',{method:'POST'}); state.user=null; render(); };
+      root.querySelectorAll('[data-approve]').forEach(b=>b.onclick=async()=>{
+        try{ await api(`/api/super-admin/applications/${b.dataset.approve}/approve`,{method:'POST'}); toast('Restaurant approved and activated!'); await loadAll(); }catch(e){ toast(e.message); }
+      });
+      root.querySelectorAll('[data-reject]').forEach(b=>b.onclick=async()=>{
+        const reason = prompt('Rejection reason (shown to owner for resubmission):');
+        if(!reason) return;
+        try{ await api(`/api/super-admin/applications/${b.dataset.reject}/reject`,{method:'POST',body:JSON.stringify({reason})}); toast('Application rejected.'); await loadAll(); }catch(e){ toast(e.message); }
+      });
+      root.querySelectorAll('[data-suspend]').forEach(b=>b.onclick=async()=>{
+        const reason = prompt('Reason for suspension:','Policy / billing review');
+        if(reason===null) return;
+        try{ await api(`/api/super-admin/restaurants/${b.dataset.suspend}/suspend`,{method:'POST',body:JSON.stringify({reason})}); toast('Restaurant suspended.'); await loadAll(); }catch(e){ toast(e.message); }
+      });
+      root.querySelectorAll('[data-reactivate]').forEach(b=>b.onclick=async()=>{
+        try{ await api(`/api/super-admin/restaurants/${b.dataset.reactivate}/reactivate`,{method:'POST'}); toast('Restaurant reactivated.'); await loadAll(); }catch(e){ toast(e.message); }
+      });
+      root.querySelectorAll('[data-inv-paid]').forEach(b=>b.onclick=async()=>{
+        try{ await api(`/api/super-admin/invoices/${b.dataset.invPaid}/status`,{method:'POST',body:JSON.stringify({status:'paid',provider:'manual'})}); toast('Invoice marked paid.'); await loadAll(); }catch(e){ toast(e.message); }
+      });
+      root.querySelectorAll('[data-inv-fail]').forEach(b=>b.onclick=async()=>{
+        const failureReason = prompt('Failure reason:','Payment declined'); if(!failureReason) return;
+        try{ await api(`/api/super-admin/invoices/${b.dataset.invFail}/status`,{method:'POST',body:JSON.stringify({status:'failed',failureReason})}); toast('Marked failed — grace period started & owner notified.'); await loadAll(); }catch(e){ toast(e.message); }
+      });
+      const planForm = document.getElementById('planForm');
+      if (planForm) planForm.onsubmit = async e => {
+        e.preventDefault();
+        const fd = new FormData(planForm);
+        try {
+          await api('/api/super-admin/plans', { method:'POST', body:JSON.stringify({ name:fd.get('name'), monthlyPrice:+fd.get('monthlyPrice'), annualPrice:+fd.get('annualPrice'), trialDays:+fd.get('trialDays'), maxBranches:+fd.get('maxBranches'), maxEmployees:+fd.get('maxEmployees') }) });
+          toast('Plan created.'); await loadAll();
+        } catch (err) { toast(err.message); }
+      };
+      const settingsForm = document.getElementById('settingsForm');
+      if (settingsForm) settingsForm.onsubmit = async e => {
+        e.preventDefault();
+        const fd = new FormData(settingsForm);
+        try {
+          await api('/api/super-admin/settings', { method:'PATCH', body:JSON.stringify({ brandName:fd.get('brandName'), brandTagline:fd.get('brandTagline'), registrationMode:fd.get('registrationMode'), supportEmail:fd.get('supportEmail'), maintenanceMode:fd.get('maintenanceMode')==='on' }) });
+          toast('Platform settings saved.'); await loadAll();
+        } catch (err) { toast(err.message); }
+      };
+    }
+    boot();
+  </script>
+</body>
+</html>

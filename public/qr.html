@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>NET Kitchen — Table QR Dine-In</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com"/>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600;700;800&family=Newsreader:wght@500&display=swap" rel="stylesheet"/>
+  <style>
+    :root{--ember:#e8590c;--forest:#12633f;--cream:#faf7f2;--ink:#1d1916;--muted:#6d655e;--line:#e7dfd5}
+    *{box-sizing:border-box}
+    body{margin:0;font-family:'Instrument Sans',system-ui,sans-serif;background:var(--cream);color:var(--ink);padding-bottom:84px}
+    header{background:#1d1916;color:#fff;padding:18px 20px}
+    .wrap{max-width:760px;margin:0 auto;padding:0 16px}
+    h1{font-family:'Newsreader',serif;font-weight:500;margin:4px 0}
+    .pill{display:inline-block;padding:3px 10px;border-radius:999px;background:#e7f6ee;color:var(--forest);font-size:11.5px;font-weight:700}
+    .card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:15px;margin-top:12px}
+    .row{display:flex;justify-content:space-between;align-items:center;gap:10px}
+    .btn{padding:8px 12px;border-radius:9px;border:1px solid var(--line);background:#fff;color:var(--ink);font:inherit;font-size:13px;font-weight:700;cursor:pointer;text-decoration:none}
+    .btn.primary{background:var(--ember);color:#fff;border-color:var(--ember)}
+    .btn.forest{background:var(--forest);color:#fff;border-color:var(--forest)}
+    .bar{position:fixed;bottom:0;left:0;right:0;background:#fff;border-top:1px solid var(--line);padding:10px 16px}
+    .toast{position:fixed;top:16px;right:16px;background:#1d1916;color:#fff;padding:10px 14px;border-radius:10px;font-size:13px;display:none}
+  </style>
+</head>
+<body>
+  <div id="app">Loading secure table session…</div>
+  <div class="toast" id="toast"></div>
+  <script>
+    const token = decodeURIComponent(location.pathname.replace(/^\/qr\//,'').split('/')[0] || '');
+    const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    const fmt = n => Number(n || 0).toLocaleString('en-US', { maximumFractionDigits: 2 });
+    function toast(m){ const el=document.getElementById('toast'); el.textContent=m; el.style.display='block'; clearTimeout(window._t); window._t=setTimeout(()=>el.style.display='none',3200); }
+    const state = { menu: null, sessionOrders: [], cart: [], tab: 'menu' };
+
+    async function load(){
+      const [mr, or] = await Promise.all([
+        fetch(`/api/saas/qr/${encodeURIComponent(token)}/menu`),
+        fetch(`/api/saas/qr/${encodeURIComponent(token)}/orders`)
+      ]);
+      const md = await mr.json().catch(()=>({}));
+      if (!mr.ok) {
+        document.getElementById('app').innerHTML = `<div class="wrap" style="padding-top:60px"><div class="card" style="text-align:center"><h1>QR Unavailable</h1><p style="color:var(--muted)">${esc(md.error||'This QR code is disabled or invalid.')}</p></div></div>`;
+        return;
+      }
+      state.menu = md;
+      state.sessionOrders = or.ok ? (await or.json()).orders : [];
+      render();
+    }
+
+    function render(){
+      const { tableSession: ts, products = [] } = state.menu;
+      const cartCount = state.cart.reduce((s,c)=>s+c.quantity,0);
+      const cartTotal = state.cart.reduce((s,c)=>s+c.price*c.quantity,0);
+      document.getElementById('app').innerHTML = `
+        <header><div class="wrap">
+          <span class="pill">Secure Table Session</span>
+          <h1>${esc(ts.restaurantName)}</h1>
+          <div style="color:#d3c8be;font-size:13px">${esc(ts.branchName)} · <strong>${esc(ts.tableLabel)}</strong> · Session ${esc(ts.sessionStatus)}</div>
+        </div></header>
+        <div class="wrap">
+          <div class="row" style="margin-top:12px;flex-wrap:wrap">
+            <div style="display:flex;gap:6px">
+              <button class="btn ${state.tab==='menu'?'primary':''}" id="tMenu">Menu</button>
+              <button class="btn ${state.tab==='orders'?'primary':''}" id="tOrders">My Table Orders (${state.sessionOrders.length})</button>
+            </div>
+            <div style="display:flex;gap:6px">
+              <button class="btn" id="waiterBtn">Call Waiter</button>
+              <button class="btn forest" id="billBtn">Request Bill</button>
+            </div>
+          </div>
+          ${state.tab==='menu'?products.filter(p=>p.isAvailable).map(p=>`
+            <div class="card row">
+              <div><strong>${esc(p.name)}</strong><div style="color:var(--muted);font-size:12.5px">${esc(p.description)}</div><strong style="color:var(--ember)">${fmt(p.price)} ETB</strong></div>
+              <button class="btn primary" data-add="${esc(p.id)}">+ Add</button>
+            </div>`).join('') : ''}
+          ${state.tab==='orders'?(state.sessionOrders.map(o=>`
+            <div class="card">
+              <div class="row"><strong>${esc(o.orderNumber)}</strong><span class="pill">${esc(o.status)}</span></div>
+              <div style="font-size:12.5px;color:var(--muted);margin-top:4px">${o.items.map(i=>`${i.quantity}× ${esc(i.productName)}`).join(', ')}</div>
+              <div class="row" style="margin-top:8px"><strong>${fmt(o.totalAmount)} ETB</strong><a class="btn" href="/track/${esc(o.trackingToken)}">Track Live</a></div>
+            </div>`).join('') || '<div class="card" style="color:var(--muted)">No orders submitted on this table session yet.</div>'):''}
+        </div>
+        ${cartCount?`<div class="bar"><div class="wrap row"><strong>${cartCount} item(s) · ${fmt(cartTotal)} ETB</strong><button class="btn primary" id="placeBtn">Send to Kitchen</button></div></div>`:''}
+      `;
+      document.getElementById('tMenu').onclick = () => { state.tab='menu'; render(); };
+      document.getElementById('tOrders').onclick = () => { state.tab='orders'; render(); };
+      document.querySelectorAll('[data-add]').forEach(b=>b.onclick=()=>{
+        const p = products.find(x=>x.id===b.dataset.add);
+        const ex = state.cart.find(c=>c.productId===p.id);
+        if (ex) ex.quantity++; else state.cart.push({ productId:p.id, name:p.name, price:p.price, quantity:1 });
+        render();
+      });
+      async function assist(type){
+        const r = await fetch(`/api/saas/qr/${encodeURIComponent(token)}/request`, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({type}) });
+        toast(r.ok ? (type==='bill'?'Bill requested! Staff are on the way.':'Waiter notified!') : 'Request failed.');
+        if (r.ok) load();
+      }
+      document.getElementById('waiterBtn').onclick = () => assist('waiter');
+      document.getElementById('billBtn').onclick = () => assist('bill');
+      const pb = document.getElementById('placeBtn');
+      if (pb) pb.onclick = async () => {
+        const r = await fetch(`/api/saas/qr/${encodeURIComponent(token)}/orders`, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ items: state.cart.map(c=>({productId:c.productId,quantity:c.quantity})) }) });
+        const d = await r.json().catch(()=>({}));
+        if (!r.ok) return toast(d.error||'Failed to submit order.');
+        state.cart = [];
+        state.tab = 'orders';
+        toast(`Order ${d.order.orderNumber} sent to kitchen!`);
+        load();
+      };
+    }
+    load();
+  </script>
+</body>
+</html>

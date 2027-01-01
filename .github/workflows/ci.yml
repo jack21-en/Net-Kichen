@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches: [main, feat/*]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check JS syntax
+        run: |
+          node --check server/index.js
+          node --check server/db.js
+          node --check server/saas-db.js
+          node --check server/saas-ops-db.js
+          node --check server/saas-routes.js
+          node --check server/saas-ops-routes.js
+          node --check server/saas-sse.js
+          node --check server/notifications.js
+          node --check server/supabase-client.js
+          node --check server/rate-limit.js
+          node --check server/payments/index.js
+      - name: Validate inline portal scripts
+        run: |
+          node -e "
+          const fs = require('fs');
+          for (const f of ['public/super-admin.html','public/portal.html','public/qr.html','public/storefront.html','public/ops.html']) {
+            const m = fs.readFileSync(f,'utf8').match(/<script>([\\s\\S]*?)<\\/script>/);
+            if (!m) throw new Error('Missing script in ' + f);
+            new Function(m[1]);
+          }
+          console.log('All inline portal scripts valid.');
+          "
+      - name: Run automated verification suite
+        run: npm test
