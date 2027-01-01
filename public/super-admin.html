@@ -185,8 +185,9 @@
 
     function renderInvoices(){
       return `<div class="card"><h3 style="margin:0 0 12px">Subscription Invoices</h3>
-        <table><thead><tr><th>Invoice</th><th>Restaurant</th><th>Cycle</th><th>Amount</th><th>Status</th><th>Due</th></tr></thead><tbody>
-        ${state.invoices.map(i=>`<tr><td><code>${esc(i.invoice_number)}</code></td><td>${esc(i.restaurant_name)}</td><td>${esc(i.billing_cycle)}</td><td>${fmt(i.amount)} ${esc(i.currency)}</td><td><span class="badge ${esc(i.status)}">${esc(i.status)}</span></td><td>${fmtDate(i.due_at)}</td></tr>`).join('') || '<tr><td colspan="6">No invoices.</td></tr>'}
+        <table><thead><tr><th>Invoice</th><th>Restaurant</th><th>Cycle</th><th>Amount</th><th>Status</th><th>Due</th><th>Actions</th></tr></thead><tbody>
+        ${state.invoices.map(i=>`<tr><td><code>${esc(i.invoice_number)}</code></td><td>${esc(i.restaurant_name)}</td><td>${esc(i.billing_cycle)}</td><td>${fmt(i.amount)} ${esc(i.currency)}</td><td><span class="badge ${esc(i.status)}">${esc(i.status)}</span></td><td>${fmtDate(i.due_at)}</td>
+        <td class="btn-row">${i.status!=='paid'?`<button class="btn green" data-inv-paid="${esc(i.id)}">Mark Paid</button>`:''}${i.status==='open'?`<button class="btn danger" data-inv-fail="${esc(i.id)}">Mark Failed</button>`:''}</td></tr>`).join('') || '<tr><td colspan="7">No invoices.</td></tr>'}
         </tbody></table></div>`;
     }
 
@@ -272,6 +273,13 @@
       });
       root.querySelectorAll('[data-reactivate]').forEach(b=>b.onclick=async()=>{
         try{ await api(`/api/super-admin/restaurants/${b.dataset.reactivate}/reactivate`,{method:'POST'}); toast('Restaurant reactivated.'); await loadAll(); }catch(e){ toast(e.message); }
+      });
+      root.querySelectorAll('[data-inv-paid]').forEach(b=>b.onclick=async()=>{
+        try{ await api(`/api/super-admin/invoices/${b.dataset.invPaid}/status`,{method:'POST',body:JSON.stringify({status:'paid',provider:'manual'})}); toast('Invoice marked paid.'); await loadAll(); }catch(e){ toast(e.message); }
+      });
+      root.querySelectorAll('[data-inv-fail]').forEach(b=>b.onclick=async()=>{
+        const failureReason = prompt('Failure reason:','Payment declined'); if(!failureReason) return;
+        try{ await api(`/api/super-admin/invoices/${b.dataset.invFail}/status`,{method:'POST',body:JSON.stringify({status:'failed',failureReason})}); toast('Marked failed — grace period started & owner notified.'); await loadAll(); }catch(e){ toast(e.message); }
       });
       const planForm = document.getElementById('planForm');
       if (planForm) planForm.onsubmit = async e => {
