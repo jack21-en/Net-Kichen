@@ -13,6 +13,12 @@ import {
 import { resolveSafeUploadPath, mimeForFile } from './uploads.js';
 import { createSaasDatabase } from './saas-db.js';
 import { createSaasHandler } from './saas-routes.js';
+import { createSaasOpsDb } from './saas-ops-db.js';
+import { createSaasOpsHandler } from './saas-ops-routes.js';
+import { createSaasSseHub } from './saas-sse.js';
+import { createNotificationService } from './notifications.js';
+import { createSupabaseClient } from './supabase-client.js';
+import { createPersistentRateLimiter } from './rate-limit.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -28,12 +34,18 @@ const SEED_DEMO = process.env.SEED_DEMO !== 'false';
 
 const db = createDatabase({ dbPath: DB_PATH, uploadsDir: UPLOADS_DIR, seedDemo: SEED_DEMO });
 const saasDb = createSaasDatabase({ dbPath: SAAS_DB_PATH, seedDemo: SEED_DEMO });
-const loginLimiter = createLoginLimiter({ maxAttempts: 10, windowMs: 5 * 60 * 1000 });
+const opsDb = createSaasOpsDb({ saasDb, seedDemo: SEED_DEMO });
+const sseHub = createSaasSseHub();
+const notifier = createNotificationService(saasDb._rawDb);
+const supabase = createSupabaseClient();
+const loginLimiter = createPersistentRateLimiter(saasDb._rawDb, { maxAttempts: 10, windowMs: 5 * 60 * 1000 });
 const handleSaasApi = createSaasHandler({ saasDb, uploadsDir: UPLOADS_DIR, sendJson, readJsonBody, loginLimiter, clientIp });
+const handleOpsApi = createSaasOpsHandler({ saasDb, opsDb, sseHub, notifier, supabase, sendJson, sendText, readJsonBody });
 
 // Periodic cleanup of expired sessions
 const sessionCleanupTimer = setInterval(() => {
   try { db.purgeExpiredSessions(); } catch {}
+  try { loginLimiter.purgeExpired(); } catch {}
 }, 30 * 60 * 1000);
 sessionCleanupTimer.unref?.();
 
@@ -693,10 +705,13 @@ const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
     if (
+      url.pathname === '/api/ready' ||
       url.pathname.startsWith('/api/saas/') ||
       url.pathname.startsWith('/api/super-admin/') ||
       url.pathname.startsWith('/api/payments/')
     ) {
+      const handled = await handleOpsApi(req, res, url);
+      if (handled !== false) return;
       return await handleSaasApi(req, res, url);
     }
     if (url.pathname.startsWith('/api/')) {
@@ -719,12 +734,18 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 404, { error: 'Asset not found.' });
     }
 
-    // SaaS Portal Pages (Super Admin, Registration & Onboarding, Owner & Branches)
+    // SaaS Portal Pages
     if (url.pathname === '/super-admin' || url.pathname === '/super-admin/') {
       if (serveFile(res, path.join(PUBLIC_DIR, 'super-admin.html'), 'no-cache')) return;
     }
     if (url.pathname === '/register' || url.pathname === '/register/' || url.pathname === '/owner' || url.pathname === '/owner/') {
       if (serveFile(res, path.join(PUBLIC_DIR, 'portal.html'), 'no-cache')) return;
+    }
+    if (url.pathname === '/ops' || url.pathname === '/ops/') {
+      if (serveFile(res, path.join(PUBLIC_DIR, 'ops.html'), 'no-cache')) return;
+    }
+    if (url.pathname.startsWith('/r/') || url.pathname.startsWith('/track/')) {
+      if (serveFile(res, path.join(PUBLIC_DIR, 'storefront.html'), 'no-cache')) return;
     }
     if (url.pathname.startsWith('/qr/')) {
       if (serveFile(res, path.join(PUBLIC_DIR, 'qr.html'), 'no-cache')) return;
@@ -749,7 +770,8 @@ server.listen(PORT, HOST, () => {
   console.log(`SQLite DB:      ${DB_PATH}`);
   console.log(`SaaS SQLite DB: ${SAAS_DB_PATH}`);
   console.log(`Uploads:        ${UPLOADS_DIR}`);
-  console.log(`Portals:        /  |  /super-admin  |  /register  |  /owner`);
+  console.log(`Storage Mode:   ${supabase.status().mode}`);
+  console.log(`Portals:        /  |  /r/:slug  |  /qr/:token  |  /ops  |  /owner  |  /super-admin`);
 });
 
 function shutdown(signal) {
@@ -758,6 +780,7 @@ function shutdown(signal) {
     try { client.res.end(); } catch {}
   }
   sseClients.clear();
+  sseHub.closeAll();
   server.close(() => {
     try { db.close(); } catch {}
     try { saasDb.close(); } catch {}

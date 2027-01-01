@@ -11,11 +11,13 @@ This branch preserves the existing single-restaurant app at `/` and adds the NET
 - **Docs:** [`docs/AUDIT.md`](docs/AUDIT.md) (project audit & open decisions) and [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) (multi-tenant architecture & API contract).
 - **Supabase PostgreSQL Schema & RLS:** `supabase/migrations/0001_initial_schema.sql`, `supabase/migrations/0002_rls_and_functions.sql`, and editable draft `supabase/seed.sql`.
 - **SaaS Portals:**
-  - `/super-admin` — Platform Super Admin dashboard (KPIs, applications manual approval/rejection, restaurants suspend/reactivate, subscription plans CRUD, invoices, settings, audit logs)
+  - `/super-admin` — Platform Super Admin dashboard (KPIs, applications manual approval/rejection, restaurants suspend/reactivate, subscription plans CRUD, invoice Mark Paid / Mark Failed grace period controls, settings, audit logs)
   - `/register` & `/owner` — Owner registration, email verification, application & resubmission workflow, multi-branch management, cryptographic QR table tokens (rotate/disable), and branch-scoped employee RBAC (`manager`, `cashier`, `waiter`, `chef`, `inventory_manager`)
-  - `/qr/:token` — Secure table QR dine-in entry (never exposes predictable table numbers or other tables' orders)
-- **Payment Adapters (`server/payments/index.js`):** Cash + ready-to-configure adapters for **Chapa**, **Telebirr**, and **ArifPay** with idempotency and HMAC-SHA256 webhook verification (pending final provider selection & credentials).
-- **Verify:** Run `npm test` to execute the end-to-end verification suite.
+  - `/r/:slug` & `/track/:token` — Multi-tenant public restaurant ordering website (branch switcher, dietary filters, modifiers, promos, pickup/delivery, reservations, loyalty card lookup) and live opaque-token order tracking
+  - `/qr/:token` — Full secure table QR dine-in ordering (session-isolated orders, call waiter, request bill)
+  - `/ops` — Multi-branch Operations Console (Overview, KDS, Orders & Delivery, POS, Inventory Ledger & Transfers, Reservations, Finance & CSV Export, Loyalty Stamp Ledger)
+- **Backend Modules (Phases 1–4):** `server/saas-ops-db.js`, `server/saas-ops-routes.js`, `server/saas-sse.js` (scoped real-time SSE), `server/notifications.js` (in-app + Resend email outbox), `server/supabase-client.js` (env-gated Supabase adapter), `server/rate-limit.js` (persistent SQLite rate limiter), `server/payments/index.js` (Cash/Chapa/Telebirr/ArifPay + HMAC webhooks).
+- **Ops & CI:** `npm test` (both `test-saas.mjs` & `test-phases.mjs`), `npm run backup` (`scripts/backup.mjs` WAL-safe SQLite backup + integrity check), `/api/ready`, and `.github/workflows/ci.yml`.
 
 ## Features Added by the Backend
 
