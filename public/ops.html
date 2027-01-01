@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>NET Kitchen — Multi-Branch Operations Console</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com"/>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700;800&family=Newsreader:wght@400;500&display=swap" rel="stylesheet"/>
+  <style>
+    :root{--ember:#e8590c;--forest:#12633f;--cream:#faf7f2;--card:#fff;--ink:#1d1916;--muted:#6d655e;--line:#e7dfd5;--danger:#b42318;--warn:#b54708}
+    *{box-sizing:border-box}
+    body{margin:0;font-family:'Instrument Sans',system-ui,sans-serif;background:var(--cream);color:var(--ink)}
+    .layout{display:grid;grid-template-columns:230px 1fr;min-height:100vh}
+    aside{background:#1d1916;color:#f5efe8;padding:18px 14px;display:flex;flex-direction:column;gap:6px}
+    nav button{width:100%;text-align:left;background:transparent;border:0;color:#d6cdc4;padding:9px 11px;border-radius:9px;font:inherit;font-size:13.5px;cursor:pointer}
+    nav button.active,nav button:hover{background:#2e2722;color:#fff}
+    nav button.active{border-left:3px solid var(--ember)}
+    main{padding:24px 28px;max-width:1280px}
+    h2{margin:0;font-family:'Newsreader',serif;font-weight:500;font-size:26px}
+    .top{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:18px}
+    .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
+    .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-bottom:16px}
+    .kpi .lbl{font-size:11.5px;color:var(--muted);text-transform:uppercase}.kpi .val{font-size:24px;font-weight:800;margin-top:4px}
+    table{width:100%;border-collapse:collapse;font-size:13px}
+    th,td{padding:9px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+    .btn{border:1px solid var(--line);background:#fff;color:var(--ink);padding:6px 11px;border-radius:8px;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;text-decoration:none;display:inline-block}
+    .btn.primary{background:var(--ember);color:#fff;border-color:var(--ember)}
+    .btn.green{background:var(--forest);color:#fff;border-color:var(--forest)}
+    .btn.danger{color:var(--danger);border-color:#f3c6c2}
+    .badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;background:#e7f6ee;color:var(--forest)}
+    .badge.warn{background:#fef3e2;color:var(--warn)}.badge.bad{background:#fdecea;color:var(--danger)}
+    input,select{padding:7px 9px;border:1px solid var(--line);border-radius:8px;font:inherit;background:#fff}
+    .kds-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
+    .toast{position:fixed;bottom:16px;right:16px;background:#1d1916;color:#fff;padding:10px 14px;border-radius:9px;font-size:13px;display:none}
+    @media(max-width:860px){.layout{grid-template-columns:1fr}main{padding:16px}}
+  </style>
+</head>
+<body>
+  <div id="app"></div>
+  <div class="toast" id="toast"></div>
+  <script>
+    const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    const fmt = n => Number(n || 0).toLocaleString('en-US', { maximumFractionDigits: 2 });
+    function toast(m){ const el=document.getElementById('toast'); el.textContent=m; el.style.display='block'; clearTimeout(window._t); window._t=setTimeout(()=>el.style.display='none',3200); }
+    async function api(p, opts={}){
+      const r = await fetch(p, { credentials:'same-origin', headers:{ 'Content-Type':'application/json', ...(opts.headers||{}) }, ...opts });
+      const d = await r.json().catch(()=>({}));
+      if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
+      return d;
+    }
+
+    const S = { user:null, restaurants:[], restId:null, branchId:'', tab:'kds', orders:[], menu:null, inv:null, finance:null, reservations:[], loyalty:null, posCart:[] };
+
+    async function boot(){
+      const me = await api('/api/saas/auth/me').catch(()=>({authenticated:false}));
+      if (!me.authenticated) { renderLogin(); return; }
+      S.user = me.user;
+      const rs = await api('/api/saas/owner/restaurants');
+      S.restaurants = rs.restaurants || [];
+      if (S.restaurants.length) {
+        S.restId = S.restaurants[0].id;
+        S.branchId = S.restaurants[0].branches?.[0]?.id || '';
+      }
+      await loadTab();
+      try {
+        const es = new EventSource(`/api/saas/events${S.branchId?`?branchId=${encodeURIComponent(S.branchId)}`:''}`);
+        es.addEventListener('new-order', () => { toast('New order received!'); loadTab(); });
+        es.addEventListener('order-status', () => loadTab());
+      } catch {}
+    }
+
+    function curRest(){ return S.restaurants.find(r=>r.id===S.restId); }
+    async function loadTab(){
+      if (!S.restId) { render(); return; }
+      const bq = S.branchId ? `?branchId=${encodeURIComponent(S.branchId)}` : '';
+      try {
+        if (S.tab==='orders' || S.tab==='kds' || S.tab==='overview') S.orders = (await api(`/api/saas/ops/${S.restId}/orders${bq}`)).orders;
+        if (S.tab==='pos' || S.tab==='menu') S.menu = await api(`/api/saas/ops/${S.restId}/menu${bq}`);
+        if (S.tab==='inventory' && S.branchId) S.inv = await api(`/api/saas/ops/${S.restId}/inventory?branchId=${encodeURIComponent(S.branchId)}`);
+        if (S.tab==='reservations') S.reservations = (await api(`/api/saas/ops/${S.restId}/reservations${bq}`)).reservations;
+        if (S.tab==='finance' || S.tab==='overview') S.finance = (await api(`/api/saas/ops/${S.restId}/finance${bq}`)).report;
+        if (S.tab==='loyalty') S.loyalty = await api(`/api/saas/ops/${S.restId}/loyalty`);
+      } catch (e) { toast(e.message); }
+      render();
+    }
+
+    function renderLogin(){
+      document.getElementById('app').innerHTML = `<div class="card" style="max-width:420px;margin:80px auto;padding:26px">
+        <h2 style="margin-bottom:6px">NET Kitchen Operations</h2>
+        <p style="color:var(--muted);font-size:13px;margin-top:0">Sign in as Owner, Manager, Cashier, Waiter, Chef, or Inventory Manager.</p>
+        <form id="lf" style="display:grid;gap:10px">
+          <input name="email" type="email" placeholder="owner@netkitchen.local" required/>
+          <input name="password" type="password" placeholder="Password" required/>
+          <button class="btn primary" type="submit">Sign In</button>
+        </form>
+        <p style="font-size:12px;margin-top:14px"><a href="/owner">Owner Portal</a> · <a href="/super-admin">Super Admin</a></p>
+      </div>`;
+      document.getElementById('lf').onsubmit = async e => {
+        e.preventDefault(); const fd = new FormData(e.target);
+        try { await api('/api/saas/auth/login',{method:'POST',body:JSON.stringify(Object.fromEntries(fd))}); boot(); } catch(err){ toast(err.message); }
+      };
+    }
+
+    function render(){
+      const rest = curRest();
+      if (!rest) { document.getElementById('app').innerHTML = `<div style="padding:40px">No active restaurants linked to your account yet. <a href="/register">Register here</a>.</div>`; return; }
+      const f = S.finance || {};
+      let body = '';
+      if (S.tab==='overview') {
+        body = `<div class="grid">
+          <div class="card kpi"><div class="lbl">Orders</div><div class="val">${f.orderCount||0}</div></div>
+          <div class="card kpi"><div class="lbl">Gross Sales (ETB)</div><div class="val">${fmt(f.grossSales)}</div></div>
+          <div class="card kpi"><div class="lbl">Expenses (ETB)</div><div class="val">${fmt(f.totalExpenses)}</div></div>
+          <div class="card kpi"><div class="lbl">Net Revenue (ETB)</div><div class="val">${fmt(f.netRevenue)}</div></div>
+        </div><div class="card"><a class="btn primary" href="/r/${esc(rest.slug)}" target="_blank">Open Public Website (/r/${esc(rest.slug)})</a></div>`;
+      } else if (S.tab==='kds') {
+        const active = S.orders.filter(o=>!['completed','cancelled','voided'].includes(o.status));
+        body = `<div class="kds-grid">${active.map(o=>`<div class="card">
+          <div class="top" style="margin-bottom:8px"><strong>${esc(o.orderNumber)} · ${esc(o.channel)}</strong><span class="badge warn">${esc(o.status)}</span></div>
+          <div style="font-size:12px;color:var(--muted);margin-bottom:8px">${esc(o.customerName)} · ${esc(o.fulfillmentType)} · ${new Date(o.createdAt).toLocaleTimeString()}</div>
+          ${o.items.map(i=>`<div style="padding:4px 0;border-bottom:1px solid var(--line);font-size:13px">${i.quantity}× ${esc(i.productName)} <small style="color:var(--muted)">[${esc(i.station)}]</small></div>`).join('')}
+          <div style="display:flex;gap:6px;margin-top:10px;flex-wrap:wrap">
+            <button class="btn green" data-adv="${esc(o.id)}">Advance Status →</button>
+            ${o.paymentStatus!=='paid'?`<button class="btn" data-paid="${esc(o.id)}">Mark Paid</button>`:'<span class="badge">PAID</span>'}
+          </div></div>`).join('') || '<div class="card">Kitchen queue is clear!</div>'}</div>`;
+      } else if (S.tab==='orders') {
+        body = `<div class="card"><table><thead><tr><th>Order</th><th>Channel</th><th>Customer</th><th>Total</th><th>Status</th><th>Payment</th><th>Actions</th></tr></thead><tbody>
+          ${S.orders.map(o=>`<tr>
+            <td><strong>${esc(o.orderNumber)}</strong><br><a href="/track/${esc(o.trackingToken)}" target="_blank" style="font-size:11px">Track</a></td>
+            <td>${esc(o.channel)}<br><small>${esc(o.fulfillmentType)}</small></td>
+            <td>${esc(o.customerName)}<br><small>${esc(o.customerPhone)}</small></td>
+            <td>${fmt(o.totalAmount)} ETB</td>
+            <td><span class="badge warn">${esc(o.status)}</span></td>
+            <td><span class="badge ${o.paymentStatus==='paid'?'':'warn'}">${esc(o.paymentStatus)}</span></td>
+            <td style="display:flex;gap:4px;flex-wrap:wrap">
+              <button class="btn green" data-adv="${esc(o.id)}">Next</button>
+              ${o.fulfillmentType==='delivery'?`<button class="btn" data-drv="${esc(o.id)}">Driver</button>`:''}
+              ${o.paymentStatus==='paid'?`<button class="btn danger" data-ref="${esc(o.id)}" data-amt="${o.totalAmount}">Refund</button>`:`<button class="btn" data-paid="${esc(o.id)}">Paid</button>`}
+            </td></tr>`).join('') || '<tr><td colspan="7">No orders yet.</td></tr>'}
+        </tbody></table></div>`;
+      } else if (S.tab==='pos') {
+        const prods = S.menu?.products || [];
+        body = `<div style="display:grid;grid-template-columns:1fr 300px;gap:14px">
+          <div class="kds-grid">${prods.filter(p=>p.isAvailable).map(p=>`<div class="card"><strong>${esc(p.name)}</strong><div style="color:var(--ember);font-weight:700;margin:4px 0">${fmt(p.price)} ETB</div><button class="btn primary" data-pos-add="${esc(p.id)}">+ Add</button></div>`).join('')}</div>
+          <div class="card"><h3 style="margin-top:0">POS Ticket</h3>
+            ${S.posCart.map((c,i)=>`<div style="display:flex;justify-content:space-between;padding:4px 0;font-size:13px"><span>${c.quantity}× ${esc(c.name)}</span><span>${fmt(c.price*c.quantity)} <button class="btn" style="padding:0 5px" data-pos-rm="${i}">×</button></span></div>`).join('')||'<p style="color:var(--muted);font-size:13px">Add items to begin.</p>'}
+            <form id="posForm" style="display:grid;gap:8px;margin-top:10px">
+              <input name="customerName" placeholder="Customer name" value="Counter Guest"/>
+              <input name="customerPhone" placeholder="Phone (for loyalty)"/>
+              <select name="payMethod"><option value="cash">Cash</option><option value="card_pos">Card</option><option value="telebirr">Telebirr</option></select>
+              <label style="font-size:12px"><input type="checkbox" name="paidNow" checked/> Paid now</label>
+              <button class="btn green" type="submit">Submit POS Order</button>
+            </form></div></div>`;
+      } else if (S.tab==='inventory') {
+        const inv = S.inv || { items:[], movements:[] };
+        body = `<div class="card"><h3>Branch Inventory</h3>
+          <table><thead><tr><th>Item</th><th>Qty</th><th>Min</th><th>Status</th><th>Adjust</th></tr></thead><tbody>
+          ${inv.items.map(it=>`<tr><td>${esc(it.name)} <small>(${esc(it.unit)})</small></td><td><strong>${it.quantity}</strong></td><td>${it.minStock}</td>
+            <td>${it.lowStock?'<span class="badge bad">LOW</span>':'<span class="badge">OK</span>'}</td>
+            <td><button class="btn green" data-mov="purchase" data-it="${esc(it.id)}">+ Restock</button> <button class="btn danger" data-mov="wastage" data-it="${esc(it.id)}">- Waste</button></td></tr>`).join('')}
+          </tbody></table></div>
+          <div class="card"><h3>Stock Movements Ledger</h3>
+          <table><thead><tr><th>Type</th><th>Delta</th><th>Status</th><th>Note</th><th>Action</th></tr></thead><tbody>
+          ${inv.movements.map(m=>`<tr><td>${esc(m.movement_type)}</td><td>${m.quantity_delta}</td><td>${esc(m.approval_status)}</td><td>${esc(m.note)}</td>
+            <td>${m.approval_status==='pending'?`<button class="btn green" data-appr-tr="${esc(m.id)}">Approve</button>`:'—'}</td></tr>`).join('')||'<tr><td colspan="5">No movements.</td></tr>'}
+          </tbody></table></div>`;
+      } else if (S.tab==='reservations') {
+        body = `<div class="card"><table><thead><tr><th>Code</th><th>Guest</th><th>Guests</th><th>Time</th><th>Status</th><th>Actions</th></tr></thead><tbody>
+          ${S.reservations.map(r=>`<tr><td><code>${esc(r.code)}</code></td><td>${esc(r.customer_name)}<br><small>${esc(r.customer_phone)}</small></td><td>${r.guests}</td><td>${esc(r.reserved_for)}</td><td><span class="badge">${esc(r.status)}</span></td>
+            <td><button class="btn green" data-rs="${esc(r.id)}" data-st="confirmed">Confirm</button> <button class="btn" data-rs="${esc(r.id)}" data-st="seated">Seated</button> <button class="btn danger" data-rs="${esc(r.id)}" data-st="cancelled">Cancel</button></td></tr>`).join('')||'<tr><td colspan="6">No reservations.</td></tr>'}
+        </tbody></table></div>`;
+      } else if (S.tab==='finance') {
+        body = `<div class="grid">
+          <div class="card kpi"><div class="lbl">Gross Sales</div><div class="val">${fmt(f.grossSales)}</div></div>
+          <div class="card kpi"><div class="lbl">Refunds</div><div class="val">${fmt(f.totalRefunds)}</div></div>
+          <div class="card kpi"><div class="lbl">Expenses</div><div class="val">${fmt(f.totalExpenses)}</div></div>
+          <div class="card kpi"><div class="lbl">Net Revenue</div><div class="val">${fmt(f.netRevenue)}</div></div>
+        </div>
+        <div class="card"><div class="top" style="margin-bottom:8px"><h3 style="margin:0">Record Expense</h3><a class="btn" href="/api/saas/ops/${esc(S.restId)}/finance/export.csv${S.branchId?`?branchId=${encodeURIComponent(S.branchId)}`:''}">Export CSV</a></div>
+          <form id="expForm" style="display:flex;gap:8px;flex-wrap:wrap">
+            <input name="label" placeholder="Description" required/>
+            <input name="category" placeholder="Category" value="Ingredients"/>
+            <input name="amount" type="number" min="0" placeholder="Amount ETB" required style="width:130px"/>
+            <button class="btn primary" type="submit">Add Expense</button>
+          </form></div>`;
+      } else if (S.tab==='loyalty') {
+        const l = S.loyalty || { settings:{}, accounts:[], transactions:[] };
+        body = `<div class="card"><h3>Loyalty Settings</h3>
+          <form id="loyCfgForm" style="display:flex;gap:8px;flex-wrap:wrap;align-items:end">
+            <div><label style="font-size:11px;display:block">Stamps required</label><input name="stampsRequired" type="number" value="${l.settings?.stamps_required||10}" style="width:110px"/></div>
+            <div><label style="font-size:11px;display:block">Min order (ETB)</label><input name="minQualifyingOrder" type="number" value="${l.settings?.min_qualifying_order||0}" style="width:120px"/></div>
+            <div style="flex:1"><label style="font-size:11px;display:block">Reward</label><input name="rewardDescription" value="${esc(l.settings?.reward_description||'')}" style="width:100%"/></div>
+            <button class="btn green" type="submit">Save Rules</button>
+          </form></div>
+          <div class="card"><h3>Loyalty Accounts</h3><table><thead><tr><th>Pass</th><th>Customer</th><th>Stamps</th><th>Rewards</th><th>Action</th></tr></thead><tbody>
+          ${l.accounts.map(a=>`<tr><td><code>${esc(a.pass_code)}</code></td><td>${esc(a.full_name)} (${esc(a.phone)})</td><td>${a.stamps_balance}</td><td>${a.rewards_available}</td>
+            <td>${a.rewards_available>0?`<button class="btn primary" data-red="${esc(a.pass_code)}">Redeem</button>`:'—'}</td></tr>`).join('')||'<tr><td colspan="5">No passes issued yet (awarded on qualifying completed+paid orders).</td></tr>'}
+          </tbody></table></div>`;
+      }
+
+      document.getElementById('app').innerHTML = `<div class="layout">
+        <aside>
+          <div style="padding:4px 6px 14px;border-bottom:1px solid #352f2a;margin-bottom:6px"><strong>NET Kitchen</strong><br><small style="color:#a89f96">Ops Console</small></div>
+          <nav>
+            ${[['overview','Overview'],['kds','Kitchen (KDS)'],['orders','Orders & Delivery'],['pos','POS'],['inventory','Inventory'],['reservations','Reservations'],['finance','Finance & Reports'],['loyalty','Loyalty Ledger']].map(([k,l])=>
+              `<button class="${S.tab===k?'active':''}" data-tab="${k}">${l}</button>`).join('')}
+          </nav>
+          <div style="margin-top:auto;font-size:12px;padding-top:12px;border-top:1px solid #352f2a">
+            <a href="/owner" style="color:#ffb380;text-decoration:none">Owner &amp; QR Setup</a> · <a href="/super-admin" style="color:#d6cdc4;text-decoration:none">Admin</a>
+          </div>
+        </aside>
+        <main>
+          <div class="top">
+            <h2>${esc(rest.name)}</h2>
+            <div style="display:flex;gap:8px;align-items:center">
+              <select id="branchSel"><option value="">All Branches (Consolidated)</option>${(rest.branches||[]).map(b=>`<option value="${esc(b.id)}" ${b.id===S.branchId?'selected':''}>${esc(b.name)}</option>`).join('')}</select>
+              <button class="btn" id="refBtn">Refresh</button>
+            </div>
+          </div>
+          ${body}
+        </main>
+      </div>`;
+
+      document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{ S.tab=b.dataset.tab; loadTab(); });
+      document.getElementById('branchSel').onchange = e => { S.branchId=e.target.value; loadTab(); };
+      document.getElementById('refBtn').onclick = () => loadTab();
+      document.querySelectorAll('[data-adv]').forEach(b=>b.onclick=async()=>{ try{ await api(`/api/saas/ops/orders/${b.dataset.adv}/status`,{method:'PATCH',body:'{}'}); toast('Order advanced'); loadTab(); }catch(e){ toast(e.message); } });
+      document.querySelectorAll('[data-paid]').forEach(b=>b.onclick=async()=>{ try{ await api(`/api/saas/ops/orders/${b.dataset.paid}/payment`,{method:'PATCH',body:JSON.stringify({paymentStatus:'paid'})}); toast('Marked paid'); loadTab(); }catch(e){ toast(e.message); } });
+      document.querySelectorAll('[data-drv]').forEach(b=>b.onclick=async()=>{ const driverName=prompt('Driver name:'); if(!driverName) return; try{ await api(`/api/saas/ops/orders/${b.dataset.drv}/delivery`,{method:'POST',body:JSON.stringify({driverName,status:'in_transit'})}); toast('Driver assigned'); loadTab(); }catch(e){ toast(e.message); } });
+      document.querySelectorAll('[data-ref]').forEach(b=>b.onclick=async()=>{ const reason=prompt('Refund reason:'); if(!reason) return; try{ await api(`/api/saas/ops/orders/${b.dataset.ref}/refund`,{method:'POST',body:JSON.stringify({amount:+b.dataset.amt,reason})}); toast('Refund processed & loyalty reversed'); loadTab(); }catch(e){ toast(e.message); } });
+      document.querySelectorAll('[data-pos-add]').forEach(b=>b.onclick=()=>{ const p=S.menu.products.find(x=>x.id===b.dataset.posAdd); const ex=S.posCart.find(c=>c.productId===p.id); if(ex) ex.quantity++; else S.posCart.push({productId:p.id,name:p.name,price:p.price,quantity:1}); render(); });
+      document.querySelectorAll('[data-pos-rm]').forEach(b=>b.onclick=()=>{ S.posCart.splice(+b.dataset.posRm,1); render(); });
+      const pf = document.getElementById('posForm');
+      if (pf) pf.onsubmit = async e => {
+        e.preventDefault(); if(!S.posCart.length) return toast('Add items first'); const fd=new FormData(pf);
+        try{ await api(`/api/saas/ops/${S.restId}/orders`,{method:'POST',body:JSON.stringify({ branchId:S.branchId||rest.branches[0].id, customerName:fd.get('customerName'), customerPhone:fd.get('customerPhone'), payMethod:fd.get('payMethod'), paidNow:fd.get('paidNow')==='on', items:S.posCart.map(c=>({productId:c.productId,quantity:c.quantity})) })}); S.posCart=[]; toast('POS order created!'); loadTab(); }catch(err){ toast(err.message); }
+      };
+      document.querySelectorAll('[data-mov]').forEach(b=>b.onclick=async()=>{ const qty=Number(prompt(`Quantity for ${b.dataset.mov}:`)); if(!qty) return; try{ await api(`/api/saas/ops/${S.restId}/inventory/movements`,{method:'POST',body:JSON.stringify({branchId:S.branchId,inventoryItemId:b.dataset.it,movementType:b.dataset.mov,quantityDelta:qty,note:b.dataset.mov})}); toast('Stock updated'); loadTab(); }catch(e){ toast(e.message); } });
+      document.querySelectorAll('[data-appr-tr]').forEach(b=>b.onclick=async()=>{ try{ await api(`/api/saas/ops/inventory/transfers/${b.dataset.apprTr}/approve`,{method:'POST'}); toast('Transfer approved'); loadTab(); }catch(e){ toast(e.message); } });
+      document.querySelectorAll('[data-rs]').forEach(b=>b.onclick=async()=>{ try{ await api(`/api/saas/ops/${S.restId}/reservations/${b.dataset.rs}`,{method:'PATCH',body:JSON.stringify({status:b.dataset.st})}); toast('Updated'); loadTab(); }catch(e){ toast(e.message); } });
+      const ef = document.getElementById('expForm');
+      if (ef) ef.onsubmit = async e => { e.preventDefault(); const fd=new FormData(ef); try{ await api(`/api/saas/ops/${S.restId}/expenses`,{method:'POST',body:JSON.stringify({...Object.fromEntries(fd),branchId:S.branchId||null})}); toast('Expense saved'); loadTab(); }catch(err){ toast(err.message); } };
+      const lc = document.getElementById('loyCfgForm');
+      if (lc) lc.onsubmit = async e => { e.preventDefault(); const fd=new FormData(lc); try{ await api(`/api/saas/ops/${S.restId}/loyalty`,{method:'PATCH',body:JSON.stringify({stampsRequired:+fd.get('stampsRequired'),minQualifyingOrder:+fd.get('minQualifyingOrder'),rewardDescription:fd.get('rewardDescription')})}); toast('Loyalty rules saved'); loadTab(); }catch(err){ toast(err.message); } };
+      document.querySelectorAll('[data-red]').forEach(b=>b.onclick=async()=>{ try{ await api(`/api/saas/ops/${S.restId}/loyalty/redeem`,{method:'POST',body:JSON.stringify({passCode:b.dataset.red})}); toast('Reward redeemed'); loadTab(); }catch(e){ toast(e.message); } });
+    }
+    boot();
+  </script>
+</body>
+</html>

@@ -1239,6 +1239,10 @@ export function createSaasDatabase({ dbPath, seedDemo = true }) {
         return { duplicate: true, payment: db.prepare('SELECT * FROM saas_payments WHERE idempotency_key = ?').get(idempotencyKey) };
       }
     },
+    _rawDb: db,
+    runTx,
+    logAudit,
+    getUserPermissions,
     close: () => db.close()
   };
 }
