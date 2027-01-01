@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>NET Kitchen — Table QR Dine-In</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com"/>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600;700;800&family=Newsreader:wght@500&display=swap" rel="stylesheet"/>
+  <style>
+    :root{--ember:#e8590c;--forest:#12633f;--cream:#faf7f2;--ink:#1d1916;--muted:#6d655e;--line:#e7dfd5}
+    body{margin:0;font-family:'Instrument Sans',system-ui,sans-serif;background:var(--cream);color:var(--ink);display:grid;place-items:center;min-height:100vh;padding:20px}
+    .card{background:#fff;border:1px solid var(--line);border-radius:18px;max-width:440px;width:100%;padding:26px;text-align:center}
+    h1{font-family:'Newsreader',serif;font-weight:500;margin:8px 0 4px}
+    .pill{display:inline-block;padding:4px 11px;border-radius:999px;background:#e7f6ee;color:var(--forest);font-size:12px;font-weight:700}
+    .btn{display:block;width:100%;padding:12px;border-radius:11px;border:1px solid var(--line);background:#fff;color:var(--ink);font:inherit;font-weight:700;cursor:pointer;margin-top:10px;text-decoration:none}
+    .btn.primary{background:var(--ember);color:#fff;border-color:var(--ember)}
+    .btn.forest{background:var(--forest);color:#fff;border-color:var(--forest)}
+  </style>
+</head>
+<body>
+  <div class="card" id="app">Loading secure table session…</div>
+  <script>
+    const token = decodeURIComponent(location.pathname.replace(/^\/qr\//,'').split('/')[0] || '');
+    const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    async function init(){
+      const el = document.getElementById('app');
+      const r = await fetch(`/api/saas/qr/${encodeURIComponent(token)}`);
+      const d = await r.json().catch(()=>({}));
+      if (!r.ok) {
+        el.innerHTML = `<h1>QR Unavailable</h1><p style="color:var(--muted)">${esc(d.error||'This QR code is disabled or invalid.')}</p>`;
+        return;
+      }
+      const ts = d.tableSession;
+      el.innerHTML = `
+        <span class="pill">Secure Table Session</span>
+        <h1>${esc(ts.restaurantName)}</h1>
+        <p style="color:var(--muted);margin:0 0 14px">${esc(ts.branchName)} · <strong>${esc(ts.tableLabel)}</strong></p>
+        <p style="font-size:12.5px;color:var(--muted)">Session ID: <code>${esc(ts.sessionToken.slice(0,12))}…</code><br>Status: <strong id="st">${esc(ts.sessionStatus)}</strong></p>
+        <a class="btn primary" href="/#menu">Browse Menu &amp; Order</a>
+        <button class="btn" id="waiterBtn">Call Waiter</button>
+        <button class="btn forest" id="billBtn">Request Bill</button>
+        <p id="msg" style="font-size:13px;color:var(--forest);margin:12px 0 0"></p>
+      `;
+      async function sendReq(type){
+        const res = await fetch(`/api/saas/qr/${encodeURIComponent(token)}/request`, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({type}) });
+        const out = await res.json().catch(()=>({}));
+        document.getElementById('msg').textContent = res.ok ? (type==='bill'?'Bill requested! Staff are on the way.':'Waiter notified! Someone will assist you shortly.') : (out.error||'Failed.');
+        if (out.sessionStatus) document.getElementById('st').textContent = out.sessionStatus;
+      }
+      document.getElementById('waiterBtn').onclick = () => sendReq('waiter');
+      document.getElementById('billBtn').onclick = () => sendReq('bill');
+    }
+    init();
+  </script>
+</body>
+</html>

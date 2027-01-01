@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>NET Kitchen — Restaurant Registration &amp; Owner Portal</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com"/>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700;800&family=Newsreader:wght@400;500&display=swap" rel="stylesheet"/>
+  <style>
+    :root{--ember:#e8590c;--forest:#12633f;--cream:#faf7f2;--card:#fff;--ink:#1d1916;--muted:#6d655e;--line:#e7dfd5;--danger:#b42318;--warn:#b54708}
+    *{box-sizing:border-box}
+    body{margin:0;font-family:'Instrument Sans',system-ui,sans-serif;background:var(--cream);color:var(--ink);line-height:1.45}
+    header{background:#fff;border-bottom:1px solid var(--line);padding:14px 24px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px}
+    .brand{display:flex;align-items:center;gap:10px}.logo{width:34px;height:34px;border-radius:10px;background:var(--forest);color:#fff;font-weight:800;display:grid;place-items:center;border:2px solid var(--ember)}
+    .wrap{max-width:1080px;margin:26px auto;padding:0 20px}
+    .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px;margin-bottom:18px}
+    h2{font-family:'Newsreader',serif;font-weight:500;margin:0 0 10px;font-size:26px}
+    label{display:block;font-size:12.5px;font-weight:600;margin:10px 0 4px}
+    input,select,textarea{width:100%;padding:9px 11px;border:1px solid var(--line);border-radius:9px;font:inherit;background:#fff}
+    .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}
+    .btn{border:1px solid var(--line);background:#fff;color:var(--ink);padding:8px 13px;border-radius:9px;font:inherit;font-size:13px;font-weight:600;cursor:pointer;text-decoration:none;display:inline-block}
+    .btn.primary{background:var(--ember);color:#fff;border-color:var(--ember)}
+    .btn.green{background:var(--forest);color:#fff;border-color:var(--forest)}
+    .badge{display:inline-block;padding:3px 9px;border-radius:999px;font-size:11.5px;font-weight:700}
+    .badge.active,.badge.approved{background:#e7f6ee;color:var(--forest)}
+    .badge.pending{background:#fef3e2;color:var(--warn)}
+    .badge.rejected,.badge.suspended{background:#fdecea;color:var(--danger)}
+    .note{background:#fef3e2;border:1px solid #f6d5a3;color:#7a3806;padding:10px 13px;border-radius:10px;font-size:13px;margin-bottom:14px}
+    table{width:100%;border-collapse:collapse;font-size:13px}
+    th,td{padding:9px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+    .toast{position:fixed;bottom:18px;right:18px;background:#1d1916;color:#fff;padding:11px 16px;border-radius:10px;font-size:13px;display:none}
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand"><div class="logo">N</div><div><strong>NET Kitchen</strong><div style="font-size:11.5px;color:var(--muted)">Restaurant Onboarding &amp; Owner Portal</div></div></div>
+    <div style="display:flex;gap:8px;align-items:center">
+      <a class="btn" href="/">Demo Storefront</a>
+      <a class="btn" href="/super-admin">Super Admin</a>
+      <button class="btn" id="logoutBtn" style="display:none">Sign out</button>
+    </div>
+  </header>
+  <div class="wrap" id="app"></div>
+  <div class="toast" id="toast"></div>
+  <script>
+    const state = { user: null, plans: [], roles: [], apps: [], restaurants: [], pendingVerifyToken: '', authMode: 'login' };
+    const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    function toast(msg){ const el=document.getElementById('toast'); el.textContent=msg; el.style.display='block'; clearTimeout(window._t); window._t=setTimeout(()=>el.style.display='none',3500); }
+    async function api(path, opts={}){
+      const r = await fetch(path, { credentials:'same-origin', headers:{ 'Content-Type':'application/json', ...(opts.headers||{}) }, ...opts });
+      const d = await r.json().catch(()=>({}));
+      if (!r.ok) throw new Error(d.error || `Request failed (${r.status})`);
+      return d;
+    }
+
+    async function loadPortal(){
+      const [pl, rl] = await Promise.all([api('/api/saas/plans'), api('/api/saas/roles')]);
+      state.plans = pl.plans; state.roles = rl.roles;
+      const me = await api('/api/saas/auth/me');
+      if (me.authenticated) {
+        state.user = me.user;
+        const [ap, rs] = await Promise.all([api('/api/saas/applications/mine'), api('/api/saas/owner/restaurants')]);
+        state.apps = ap.applications;
+        state.restaurants = rs.restaurants;
+      } else {
+        state.user = null;
+      }
+      render();
+    }
+
+    function renderAuth(){
+      return `<div class="card" style="max-width:520px;margin:30px auto">
+        <div style="display:flex;gap:8px;margin-bottom:14px">
+          <button class="btn ${state.authMode==='login'?'primary':''}" id="tabLogin">Sign In</button>
+          <button class="btn ${state.authMode==='register'?'primary':''}" id="tabReg">Create Owner Account</button>
+        </div>
+        ${state.authMode==='login'?`
+          <h2>Owner &amp; Staff Sign In</h2>
+          <form id="loginForm">
+            <label>Email</label><input name="email" type="email" required placeholder="owner@netkitchen.local"/>
+            <label>Password</label><input name="password" type="password" required/>
+            <div style="margin-top:16px"><button class="btn primary" type="submit">Sign In</button></div>
+          </form>`:`
+          <h2>Register Your Restaurant</h2>
+          <p style="font-size:13.5px;color:var(--muted);margin:0 0 8px">Workflow: Account → Verify Email → Submit Restaurant → Manual Super Admin Review → Go Live.</p>
+          <form id="regForm">
+            <label>Full Name</label><input name="fullName" required/>
+            <label>Email</label><input name="email" type="email" required/>
+            <label>Phone</label><input name="phone" placeholder="+2519..."/>
+            <label>Password (min 8 chars)</label><input name="password" type="password" minlength="8" required/>
+            <div style="margin-top:16px"><button class="btn primary" type="submit">Create Account</button></div>
+          </form>`}
+      </div>`;
+    }
+
+    function render(){
+      document.getElementById('logoutBtn').style.display = state.user ? 'inline-block' : 'none';
+      document.getElementById('logoutBtn').onclick = async () => { await api('/api/saas/auth/logout',{method:'POST'}); state.user=null; render(); };
+      const root = document.getElementById('app');
+      if (!state.user) {
+        root.innerHTML = renderAuth();
+        document.getElementById('tabLogin').onclick = () => { state.authMode='login'; render(); };
+        document.getElementById('tabReg').onclick = () => { state.authMode='register'; render(); };
+        const lf = document.getElementById('loginForm');
+        if (lf) lf.onsubmit = async e => {
+          e.preventDefault(); const fd = new FormData(lf);
+          try { await api('/api/saas/auth/login',{method:'POST',body:JSON.stringify({email:fd.get('email'),password:fd.get('password')})}); await loadPortal(); } catch(err){ toast(err.message); }
+        };
+        const rf = document.getElementById('regForm');
+        if (rf) rf.onsubmit = async e => {
+          e.preventDefault(); const fd = new FormData(rf);
+          try {
+            const out = await api('/api/saas/auth/register',{method:'POST',body:JSON.stringify({fullName:fd.get('fullName'),email:fd.get('email'),phone:fd.get('phone'),password:fd.get('password')})});
+            state.pendingVerifyToken = out.verificationToken || '';
+            toast('Account created! Please verify your email.');
+            await loadPortal();
+          } catch(err){ toast(err.message); }
+        };
+        return;
+      }
+
+      root.innerHTML = `
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
+            <div><h2 style="margin:0">Welcome, ${esc(state.user.fullName)}</h2><small style="color:var(--muted)">${esc(state.user.email)}</small></div>
+            <span class="badge ${state.user.emailVerified?'active':'pending'}">${state.user.emailVerified?'Email verified':'Email unverified'}</span>
+          </div>
+          ${!state.user.emailVerified?`<div class="note" style="margin-top:12px">
+            Verify your email before submitting a restaurant application.
+            ${state.pendingVerifyToken?`<div style="margin-top:6px">Dev verification token: <code>${esc(state.pendingVerifyToken)}</code></div>`:''}
+            <form id="verifyForm" style="display:flex;gap:8px;margin-top:8px;max-width:460px">
+              <input name="token" placeholder="Paste verification token" value="${esc(state.pendingVerifyToken)}" required/>
+              <button class="btn green" type="submit">Verify Email</button>
+            </form></div>`:''}
+        </div>
+
+        ${state.restaurants.map(r=>`
+          <div class="card">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
+              <div><h2 style="margin:0">${esc(r.name)}</h2><small style="color:var(--muted)">Public URL: <code>/r/${esc(r.slug)}</code> · Plan: ${esc(r.plan_name||'—')} (${esc(r.sub_status||'')})</small></div>
+              <span class="badge ${esc(r.status)}">${esc(r.status)}</span>
+            </div>
+            <h3 style="margin:18px 0 8px">Branches (${r.branches.length}/${r.max_branches||'∞'})</h3>
+            <div class="grid2">
+              ${r.branches.map(b=>`<div class="card" style="margin:0;background:#faf7f2">
+                <strong>${esc(b.name)}</strong> <code>${esc(b.code)}</code>
+                <div style="font-size:12.5px;color:var(--muted)">${esc(b.address||'')} ${esc(b.city||'')}</div>
+                <div style="margin-top:10px;font-size:12.5px"><strong>Tables &amp; Secure QR Tokens</strong></div>
+                <table><thead><tr><th>Table</th><th>QR Entry</th><th>Actions</th></tr></thead><tbody>
+                ${b.tables.map(t=>`<tr>
+                  <td>${esc(t.label||t.table_number)}</td>
+                  <td>${t.qr_enabled?`<a href="/qr/${esc(t.qr_token)}" target="_blank"><code>/qr/${esc(t.qr_token).slice(0,10)}…</code></a>`:'Disabled'}</td>
+                  <td><button class="btn" style="padding:3px 7px;font-size:11px" data-rotate="${esc(t.id)}">Rotate</button> <button class="btn" style="padding:3px 7px;font-size:11px" data-toggle="${esc(t.id)}">${t.qr_enabled?'Disable':'Enable'}</button></td>
+                </tr>`).join('') || '<tr><td colspan="3">No tables yet.</td></tr>'}
+                </tbody></table>
+                <form class="addTableForm" data-rest="${esc(r.id)}" data-branch="${esc(b.id)}" style="display:flex;gap:6px;margin-top:8px">
+                  <input name="tableNumber" placeholder="No." style="width:70px" required/>
+                  <input name="label" placeholder="Label (e.g. Patio 1)"/>
+                  <button class="btn primary" type="submit">+ Table</button>
+                </form>
+              </div>`).join('')}
+            </div>
+            <form class="addBranchForm" data-rest="${esc(r.id)}" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px">
+              <input name="name" placeholder="New branch name" style="max-width:220px" required/>
+              <input name="code" placeholder="Code (e.g. PIA)" style="max-width:130px"/>
+              <input name="city" placeholder="City" style="max-width:150px"/>
+              <button class="btn green" type="submit">+ Add Branch</button>
+            </form>
+
+            <h3 style="margin:20px 0 8px">Staff &amp; Branch Permissions</h3>
+            <table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Branch Scope</th></tr></thead><tbody>
+              ${r.members.map(m=>`<tr><td>${esc(m.full_name)}</td><td>${esc(m.email)}</td><td><code>${esc(m.role_code)}</code></td><td>${m.branch_id ? esc((r.branches.find(b=>b.id===m.branch_id)||{}).name||'Branch') : 'All branches'}</td></tr>`).join('')}
+            </tbody></table>
+            <form class="addMemberForm" data-rest="${esc(r.id)}" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+              <input name="fullName" placeholder="Employee name" style="max-width:170px" required/>
+              <input name="email" type="email" placeholder="email@example.et" style="max-width:200px" required/>
+              <select name="roleCode" style="max-width:160px">${state.roles.filter(x=>x.code!=='owner').map(x=>`<option value="${x.code}">${esc(x.label)}</option>`).join('')}</select>
+              <select name="branchId" style="max-width:170px"><option value="">All branches</option>${r.branches.map(b=>`<option value="${b.id}">${esc(b.name)}</option>`).join('')}</select>
+              <button class="btn" type="submit">+ Add Employee</button>
+            </form>
+          </div>
+        `).join('')}
+
+        <div class="card">
+          <h3>Submit Restaurant Application</h3>
+          <div class="note">Draft subscription plans below are configurable by the NET Kitchen Super Admin (Blueprint Section 26).</div>
+          <form id="appForm" class="grid2">
+            <div><label>Restaurant Name</label><input name="restaurantName" required placeholder="Habesha Buna House"/></div>
+            <div><label>Preferred URL Slug</label><input name="requestedSlug" placeholder="habesha-buna-house"/></div>
+            <div><label>Phone</label><input name="phone" required placeholder="+2519..."/></div>
+            <div><label>City</label><input name="city" required value="Addis Ababa"/></div>
+            <div><label>Address</label><input name="address" required placeholder="Bole, Addis Ababa"/></div>
+            <div><label>Subscription Plan &amp; Cycle</label>
+              <div style="display:flex;gap:6px">
+                <select name="planId">${state.plans.map(p=>`<option value="${p.id}">${esc(p.name)} — ${p.monthlyPrice}/mo</option>`).join('')}</select>
+                <select name="billingCycle" style="max-width:120px"><option value="monthly">Monthly</option><option value="annual">Annual</option></select>
+              </div>
+            </div>
+            <div style="grid-column:1/-1"><button class="btn primary" type="submit">Submit for Super Admin Review</button></div>
+          </form>
+        </div>
+
+        ${state.apps.length?`<div class="card"><h3>My Applications</h3>
+          <table><thead><tr><th>Restaurant</th><th>Status</th><th>Submission</th><th>Notes / Action</th></tr></thead><tbody>
+          ${state.apps.map(a=>`<tr>
+            <td><strong>${esc(a.restaurant_name)}</strong><br><small>/r/${esc(a.requested_slug)}</small></td>
+            <td><span class="badge ${esc(a.status)}">${esc(a.status)}</span></td>
+            <td>#${a.submission_number}</td>
+            <td>${a.status==='rejected'?`<span style="color:var(--danger)">${esc(a.rejection_reason)}</span> <button class="btn" data-resubmit="${esc(a.id)}">Resubmit</button>`:esc(a.status)}</td>
+          </tr>`).join('')}
+          </tbody></table></div>`:''}
+      `;
+
+      const vf = document.getElementById('verifyForm');
+      if (vf) vf.onsubmit = async e => {
+        e.preventDefault(); const fd = new FormData(vf);
+        try { await api('/api/saas/auth/verify-email',{method:'POST',body:JSON.stringify({token:fd.get('token')})}); toast('Email verified!'); state.pendingVerifyToken=''; await loadPortal(); } catch(err){ toast(err.message); }
+      };
+      const af = document.getElementById('appForm');
+      if (af) af.onsubmit = async e => {
+        e.preventDefault(); const fd = new FormData(af);
+        try { await api('/api/saas/applications',{method:'POST',body:JSON.stringify(Object.fromEntries(fd))}); toast('Application submitted for review!'); await loadPortal(); } catch(err){ toast(err.message); }
+      };
+      root.querySelectorAll('[data-resubmit]').forEach(b=>b.onclick=async()=>{
+        const address = prompt('Updated address (optional):') || undefined;
+        try { await api(`/api/saas/applications/${b.dataset.resubmit}/resubmit`,{method:'POST',body:JSON.stringify({address})}); toast('Resubmitted for review.'); await loadPortal(); } catch(err){ toast(err.message); }
+      });
+      root.querySelectorAll('.addBranchForm').forEach(f=>f.onsubmit=async e=>{
+        e.preventDefault(); const fd=new FormData(f);
+        try{ await api(`/api/saas/owner/restaurants/${f.dataset.rest}/branches`,{method:'POST',body:JSON.stringify(Object.fromEntries(fd))}); toast('Branch added.'); await loadPortal(); }catch(err){ toast(err.message); }
+      });
+      root.querySelectorAll('.addTableForm').forEach(f=>f.onsubmit=async e=>{
+        e.preventDefault(); const fd=new FormData(f);
+        try{ await api(`/api/saas/owner/restaurants/${f.dataset.rest}/branches/${f.dataset.branch}/tables`,{method:'POST',body:JSON.stringify(Object.fromEntries(fd))}); toast('Table & secure QR created.'); await loadPortal(); }catch(err){ toast(err.message); }
+      });
+      root.querySelectorAll('[data-rotate]').forEach(b=>b.onclick=async()=>{
+        try{ await api(`/api/saas/owner/tables/${b.dataset.rotate}/rotate-qr`,{method:'POST'}); toast('QR token rotated (old QR invalidated).'); await loadPortal(); }catch(err){ toast(err.message); }
+      });
+      root.querySelectorAll('[data-toggle]').forEach(b=>b.onclick=async()=>{
+        try{ await api(`/api/saas/owner/tables/${b.dataset.toggle}/toggle-qr`,{method:'PATCH'}); toast('QR status toggled.'); await loadPortal(); }catch(err){ toast(err.message); }
+      });
+      root.querySelectorAll('.addMemberForm').forEach(f=>f.onsubmit=async e=>{
+        e.preventDefault(); const fd=new FormData(f);
+        try{ await api(`/api/saas/owner/restaurants/${f.dataset.rest}/members`,{method:'POST',body:JSON.stringify(Object.fromEntries(fd))}); toast('Employee added.'); await loadPortal(); }catch(err){ toast(err.message); }
+      });
+    }
+    loadPortal();
+  </script>
+</body>
+</html>

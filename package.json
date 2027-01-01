@@ -1,0 +1,14 @@
+{
+  "name": "net-kitchen",
+  "version": "1.0.0",
+  "description": "NET Kitchen full-stack restaurant QR hub, live ordering, KDS, POS, finance, and inventory backend.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "test": "node scripts/test-saas.mjs"
+  }
+}
